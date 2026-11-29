@@ -9,6 +9,8 @@
 [![PyPI](https://img.shields.io/pypi/v/argus-herald)](https://pypi.org/project/argus-herald/)
 [![Python](https://img.shields.io/pypi/pyversions/argus-herald)](https://pypi.org/project/argus-herald/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![dragonhound.dev](https://img.shields.io/badge/dragonhound.dev-argus--herald-1d5f74)](https://dragonhound.dev/packages/herald/)
+[![Docs](https://img.shields.io/badge/docs-docs.dragonhound.dev-2a4a7a)](https://docs.dragonhound.dev/packages/herald/)
 
 The [Argus suite](https://docs.dragonhound.dev)'s release broadcaster, and one any maintainer can run for their own packages. argus-herald watches PyPI projects, drafts an announcement for each new version, and waits for a person to edit and approve it before anything is published. Posts that aren't releases (demos, build notes, videos) go through the same queue.
 

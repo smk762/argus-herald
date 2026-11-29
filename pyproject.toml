@@ -46,7 +46,10 @@ telegram = "argus_herald.platforms:TelegramPublisher"
 patreon = "argus_herald.platforms:PatreonPublisher"
 
 [project.urls]
+Homepage = "https://dragonhound.dev/packages/herald/"
+Documentation = "https://docs.dragonhound.dev/packages/herald/"
 Repository = "https://github.com/smk762/argus-herald"
+Issues = "https://github.com/smk762/argus-herald/issues"
 
 [tool.hatch.version]
 source = "vcs"
