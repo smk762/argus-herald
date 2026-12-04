@@ -48,7 +48,11 @@ argus-herald followers     # latest count per platform, with the change over 7 d
 
 ## Engagement per post
 
-Each Bluesky and Mastodon post in the broadcast list (published by herald, or logged by hand with its URL) is read from the public API at +1h, +24h, +72h and +7d after it went out. The samples go to `post_metrics` as a time series of likes, reposts, replies and quotes. The watcher checks once an hour, and fetches only posts that have reached a checkpoint. A post deleted since is reported as skipped.
+Each Bluesky, Mastodon and dev.to post in the broadcast list (published by herald, or logged by hand with its URL) is read from the public API at +1h, +24h, +72h and +7d after it went out. The samples go to `post_metrics` as a time series of likes, reposts, replies and quotes. The watcher checks once an hour, and fetches only posts that have reached a checkpoint. A post deleted since is reported as skipped. A post logged more than 7 days after it went out gets one sample, on the next run.
+
+For dev.to, reactions count as likes and comments as replies. Page views are visible to the author only: set `DEVTO_API_KEY` (dev.to Settings > Extensions) and they are kept as impressions. Log an article with `--platform devto` (`dev.to` works too). dev.to has no colour of its own on the charts; it is labelled dev.to and drawn in Other's colour.
+
+Reddit refuses requests that aren't logged in, so Reddit posts are kept on the timeline but their votes and comments aren't collected.
 
 X has no free API for this, so import the analytics export instead. Per-post exports are matched to herald's broadcasts by post id. Posts made outside herald are stored too. An account overview export (one row per day) goes to `account_engagement`. When only the week's totals are at hand, enter them:
 
@@ -71,6 +75,7 @@ Some posts are always made by hand: Reddit, Hacker News, YouTube uploads, newsle
 ```bash
 argus-herald log-broadcast --platform reddit --url https://www.reddit.com/r/gis/comments/… --kind demo --project argus-atlas
 argus-herald log-broadcast --platform hn --url "https://news.ycombinator.com/item?id=…" --at 2027-01-05T15:00Z
+argus-herald log-broadcast --platform devto --url https://dev.to/<user>/<slug> --kind demo --project argus-atlas
 argus-herald broadcasts                    # list
 argus-herald log-broadcast --id 3 --subject "Show HN: atlas"   # edit
 argus-herald broadcasts delete 3

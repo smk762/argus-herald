@@ -901,8 +901,9 @@ def _require_draft(store: Store, draft_id: int) -> Draft:
 
 _PLATFORM = re.compile(r"^[a-z0-9][a-z0-9.-]{0,39}$")
 LOGGED_KINDS = (*KINDS, "other")
-# Free-text platform names that mean X, so their URLs are checked and normalised like X posts.
-_X_NAMES = {"x", "twitter"}
+# Other spellings of one platform, so their posts share a name. X posts' URLs are then checked and
+# normalised like X posts; dev.to posts get their engagement collected.
+_PLATFORM_NAMES = {"x": "twitter", "dev.to": "devto"}
 
 
 def logged_fields(
@@ -921,9 +922,10 @@ def logged_fields(
         raise ReviewError("Platform is a short name like reddit, hn, youtube or newsletter")
     if kind not in LOGGED_KINDS:
         raise ReviewError(f"Kind is one of: {', '.join(LOGGED_KINDS)}")
-    canonical = post_url("twitter" if platform in _X_NAMES else platform, url)
+    platform = _PLATFORM_NAMES.get(platform, platform)
+    canonical = post_url(platform, url)
     return {
-        "platform": "twitter" if platform in _X_NAMES else platform,
+        "platform": platform,
         "url": canonical,
         "kind": kind,
         "project": project.strip(),
