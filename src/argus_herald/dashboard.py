@@ -57,6 +57,8 @@ _PLATFORM_ALIASES = {
     "discord": "discord",
     "telegram": "telegram",
 }
+# Labels for platforms with no colour slot of their own (they share Other's).
+_UNSLOTTED_LABELS = {"devto": "dev.to", "dev.to": "dev.to"}
 _MASTODON_HINTS = ("mastodon", "mstdn", "fosstodon", "mapstodon", "hachyderm", "infosec.exchange", "toot")
 _SEARCH = (
     "google.",
@@ -90,7 +92,7 @@ def platform_slot(name: str) -> int:
 def platform_label(name: str) -> str:
     key = platform_key(name)
     if key == "other":
-        return name.capitalize() if name else "Other"
+        return _UNSLOTTED_LABELS.get(name.lower(), name.capitalize() if name else "Other")
     return next(label for k, label, _slot in PLATFORMS if k == key)
 
 

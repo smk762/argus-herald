@@ -85,8 +85,8 @@ CREATE TABLE IF NOT EXISTS account_metrics (
     followers INTEGER, following INTEGER, posts INTEGER, source TEXT NOT NULL DEFAULT 'api',
     PRIMARY KEY (platform, account, date)
 );
--- Engagement per post over time: one row per sample (Bluesky and Mastodon at +1h, +24h, +72h,
--- +7d) or per X analytics import. external_id is the broadcast's URL in events.
+-- Engagement per post over time: one row per sample (Bluesky, Mastodon and dev.to at +1h, +24h,
+-- +72h, +7d) or per X analytics import. external_id is the broadcast's URL in events.
 CREATE TABLE IF NOT EXISTS post_metrics (
     platform TEXT NOT NULL, external_id TEXT NOT NULL, fetched_at TEXT NOT NULL,
     likes INTEGER, reposts INTEGER, replies INTEGER, quotes INTEGER, impressions INTEGER,
@@ -283,7 +283,7 @@ def collect(
     projects = tracked_projects(config)
     _run(report, metrics, "pypi_downloads", lambda: collect_downloads(metrics, http, projects, since))
     _run(report, metrics, "events", lambda: collect_events(metrics, store, http, projects))
-    posts = collect_posts(metrics, http)
+    posts = collect_posts(metrics, http, env=env)
     report.lines += posts.lines
     report.skipped += posts.skipped
     report.errors += posts.errors
@@ -311,11 +311,11 @@ def _clip_freshness(report: Report, config: Config, store: Store, http: Http, to
     report.errors += [f"clip_freshness: {line}" for line in summary.errors]
 
 
-def collect_engagement(store: Store, metrics: Metrics, http: Http) -> Report:
+def collect_engagement(store: Store, metrics: Metrics, http: Http, env: Mapping[str, str] | None = None) -> Report:
     """The hourly part: refresh broadcasts from the queue, then sample posts at their checkpoints."""
     report = Report()
     _run(report, metrics, "broadcasts", lambda: sync_broadcasts(metrics, store))
-    posts = collect_posts(metrics, http)
+    posts = collect_posts(metrics, http, env=env)
     report.lines += posts.lines
     report.skipped += posts.skipped
     report.errors += posts.errors

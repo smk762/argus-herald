@@ -572,7 +572,7 @@ def _engagement_hourly(config: Config, store: Store, http: HttpClient) -> None:
 
     metrics = Metrics(metrics_path(config))
     try:
-        report = collect_engagement(store, metrics, http)
+        report = collect_engagement(store, metrics, http, os.environ)
     finally:
         metrics.close()
     store.set_meta(ENGAGEMENT_KEY, str(now))
@@ -655,6 +655,7 @@ def _metrics_sources(config: Config, env: Mapping[str, str]) -> None:
         ("Bluesky", accounts.bluesky or "set accounts.bluesky"),
         ("Mastodon", accounts.mastodon or "set accounts.mastodon"),
         ("YouTube subs", "" if env.get("YOUTUBE_API_KEY", "").strip() else "missing YOUTUBE_API_KEY"),
+        ("dev.to views", "" if env.get("DEVTO_API_KEY", "").strip() else "missing DEVTO_API_KEY (likes work without)"),
         ("X", "manual: import x-account, x-analytics, x-week"),
     ]
     missing = site_configured(env)

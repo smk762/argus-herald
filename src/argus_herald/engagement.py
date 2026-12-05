@@ -1,8 +1,9 @@
 """Engagement per post, and site traffic. Rows go to metrics.sqlite (see metrics.py for the schema).
 
-- Bluesky and Mastodon: public read APIs, no login. Each published post is sampled at +1h,
-  +24h, +72h and +7d after it went out, so the dashboard can draw an engagement curve. After
-  the 7-day sample a post isn't fetched again.
+- Bluesky, Mastodon and dev.to: public read APIs, no login. Each published post is sampled at
+  +1h, +24h, +72h and +7d after it went out, so the dashboard can draw an engagement curve. After
+  the 7-day sample a post isn't fetched again. dev.to page views are private to the author: with
+  DEVTO_API_KEY set they are read from the author's own article list and kept as impressions.
 - X: no free API. `argus-herald import x-analytics <file.csv>` reads the analytics export: per-post
   rows are matched to broadcasts by post id, daily account rows go to account_engagement. A
   week's totals can be entered by hand with `import x-week`.
@@ -29,6 +30,8 @@ CF_GRAPHQL = "https://api.cloudflare.com/client/v4/graphql"
 X_PLATFORMS = ("twitter", "x")
 BSKY_PLATFORMS = ("bluesky", "bsky")
 MASTODON_PLATFORMS = ("mastodon",)
+DEVTO = "https://dev.to/api"
+DEVTO_PLATFORMS = ("devto", "dev.to")
 
 
 def _parse(value: str) -> datetime:
@@ -202,6 +205,83 @@ def mastodon_samples(http: Http, posts: list[Post], now: datetime) -> tuple[list
     return rows, problems
 
 
+# ---- dev.to ------------------------------------------------------------------------------
+
+_DEVTO_PATH = re.compile(r"^/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)/?$")
+
+
+def devto_ref(url: str) -> tuple[str, str] | None:
+    """(username, slug) from an article link."""
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname
+    except ValueError:  # a malformed host, such as an unclosed IPv6 bracket
+        return None
+    if parsed.scheme != "https" or host not in ("dev.to", "www.dev.to"):
+        return None
+    match = _DEVTO_PATH.match(parsed.path)
+    return (match.group(1), match.group(2)) if match else None
+
+
+def _devto_views(http: Http, api_key: str) -> tuple[dict[str, int], str | None]:
+    """Page views per article path ("/user/slug") for the key's owner, or a problem line.
+
+    Only the author can see views, so a failed or refused list costs the views and nothing else."""
+    views: dict[str, int] = {}
+    for page in range(1, 11):  # 1000 articles is plenty; the cap keeps a runaway list finite
+        url = f"{DEVTO}/articles/me/all?per_page=100&page={page}"
+        try:
+            status, body = http.request("GET", url, headers={"Accept": "application/json", "api-key": api_key})
+            if status != 200:
+                raise HttpError("GET", url, status)
+            items = json.loads(body.decode("utf-8"))
+        except (HttpError, OSError, ValueError) as exc:
+            return views, f"devto: can't read page views: {exc}"
+        if not isinstance(items, list):
+            return views, "devto: can't read page views: the article list isn't a list"
+        for item in items:
+            if isinstance(item, dict) and item.get("path") and item.get("page_views_count") is not None:
+                views[str(item["path"]).rstrip("/")] = item["page_views_count"]
+        if len(items) < 100:
+            break
+    return views, None
+
+
+def devto_samples(http: Http, posts: list[Post], now: datetime, api_key: str = "") -> tuple[list[dict], list[str]]:
+    rows, problems = [], []
+    views: dict[str, int] = {}
+    if api_key:
+        views, problem = _devto_views(http, api_key)
+        if problem:
+            problems.append(problem)
+    for post in posts:
+        ref = devto_ref(post.url)
+        if ref is None:
+            problems.append(f"devto: can't read an article from {post.url}")
+            continue
+        user, slug = ref
+        try:
+            item = _get(http, f"{DEVTO}/articles/{quote(user, safe='')}/{quote(slug, safe='')}")
+        except HttpError as exc:
+            if exc.status in (404, 410):
+                problems.append(f"devto: {post.url} not found (deleted or unpublished?)")
+                continue
+            raise
+        if not isinstance(item, dict):
+            problems.append(f"devto: can't read {post.url}: the answer isn't an object")
+            continue
+        rows.append(
+            _row(
+                post,
+                now,
+                likes=item.get("public_reactions_count"),
+                replies=item.get("comments_count"),
+                impressions=views.get(f"/{user}/{slug}"),
+            )
+        )
+    return rows, problems
+
+
 def _row(post: Post, now: datetime, **counts) -> dict:
     row = {
         "platform": post.platform,
@@ -228,13 +308,15 @@ class PostReport:
     errors: list[str] = field(default_factory=list)
 
 
-def collect_posts(metrics, http: Http, now: datetime | None = None) -> PostReport:
-    """Sample every Bluesky and Mastodon post that has reached a checkpoint. Cheap when none have."""
+def collect_posts(metrics, http: Http, now: datetime | None = None, env: Mapping[str, str] | None = None) -> PostReport:
+    """Sample every Bluesky, Mastodon and dev.to post that has reached a checkpoint. Cheap when none have."""
     now = now or datetime.now(UTC)
     report = PostReport()
+    devto_key = ((env or {}).get("DEVTO_API_KEY") or "").strip()
     for name, platforms, fetch in (
         ("bluesky", BSKY_PLATFORMS, bluesky_samples),
         ("mastodon", MASTODON_PLATFORMS, mastodon_samples),
+        ("devto", DEVTO_PLATFORMS, lambda h, p, n: devto_samples(h, p, n, devto_key)),
     ):
         posts = due_posts(metrics.conn, platforms, now)
         if not posts:

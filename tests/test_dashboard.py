@@ -55,6 +55,7 @@ def test_referrer_groups_and_platform_slots():
     assert d.referrer_group("example.dev", ("example.dev",)) == "site" and d.referrer_group("github.com") == "other"
     assert d.platform_slot("x") == d.platform_slot("twitter") == 1
     assert d.platform_slot("patreon") == 8 and d.platform_label("patreon") == "Patreon"
+    assert d.platform_slot("devto") == 8 and d.platform_label("devto") == "dev.to"
 
 
 def test_timeline_marks_uncollected_days_and_derives_new_stars(tmp_path):

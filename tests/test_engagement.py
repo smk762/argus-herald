@@ -8,6 +8,7 @@ from argus_herald.engagement import (
     bluesky_ref,
     collect_posts,
     collect_site,
+    devto_ref,
     due_posts,
     import_x_analytics,
     mastodon_ref,
@@ -502,3 +503,68 @@ def test_site_rows_that_normalise_to_one_key_are_added_up(tmp_path):
     refs = [tuple(r) for r in metrics.conn.execute("SELECT referrer, pageviews, visits FROM site_referrers")]
     assert refs == [("(direct)", 8, 7)]
     assert "1 paths, 7 page views, 1 referrer rows" in detail
+
+
+DEVTO_POST = "https://dev.to/someone/argus-atlas-in-ten-minutes-1a2b"
+
+
+class DevTo:
+    """dev.to's public article endpoint, and the author's own list (views) behind an api-key."""
+
+    def __init__(self, me_status=200):
+        self.me_status = me_status
+        self.calls = []
+
+    def request(self, method, url, body=None, headers=None):
+        self.calls.append((url, dict(headers or {})))
+        if "/articles/me/all" in url:
+            if self.me_status != 200:
+                return self.me_status, b"{}"
+            listed = [{"path": "/someone/argus-atlas-in-ten-minutes-1a2b", "page_views_count": 412}]
+            return 200, json.dumps(listed).encode()
+        if url.endswith("/articles/someone/argus-atlas-in-ten-minutes-1a2b"):
+            return 200, json.dumps({"public_reactions_count": 17, "comments_count": 4}).encode()
+        return 404, b"{}"
+
+
+def _devto_row(metrics):
+    return metrics.conn.execute("SELECT platform, likes, replies, impressions FROM post_metrics").fetchall()
+
+
+def test_devto_ref():
+    assert devto_ref(DEVTO_POST) == ("someone", "argus-atlas-in-ten-minutes-1a2b")
+    assert devto_ref(DEVTO_POST + "/") == ("someone", "argus-atlas-in-ten-minutes-1a2b")
+    for bad in ("http://dev.to/someone/x", "https://dev.to/someone", "https://evil.example/someone/x", "https://[::1"):
+        assert devto_ref(bad) is None
+
+
+def test_devto_posts_without_a_key_get_reactions_and_comments(tmp_path):
+    metrics = _metrics(tmp_path)
+    _broadcast(metrics, "devto", DEVTO_POST)
+    _broadcast(metrics, "dev.to", "https://dev.to/someone/gone-9z")
+    http = DevTo()
+    report = collect_posts(metrics, http, T0 + timedelta(hours=2), env={})
+    assert report.errors == [] and "not found" in report.skipped[0]
+    assert [tuple(r) for r in _devto_row(metrics)] == [("devto", 17, 4, None)]
+    assert not any("/me/" in url for url, _h in http.calls)
+
+
+def test_devto_views_need_the_key_and_are_read_once_per_run(tmp_path):
+    metrics = _metrics(tmp_path)
+    _broadcast(metrics, "devto", DEVTO_POST)
+    _broadcast(metrics, "devto", "https://dev.to/someone/gone-9z")
+    http = DevTo()
+    report = collect_posts(metrics, http, T0 + timedelta(hours=2), env={"DEVTO_API_KEY": "k"})
+    assert report.errors == []
+    assert [tuple(r) for r in _devto_row(metrics)] == [("devto", 17, 4, 412)]
+    me = [h for url, h in http.calls if "/me/" in url]
+    assert len(me) == 1 and me[0]["api-key"] == "k"
+    assert all("api-key" not in h for url, h in http.calls if "/me/" not in url)  # the key only goes where needed
+
+
+def test_a_refused_devto_key_costs_the_views_only(tmp_path):
+    metrics = _metrics(tmp_path)
+    _broadcast(metrics, "devto", DEVTO_POST)
+    report = collect_posts(metrics, DevTo(me_status=401), T0 + timedelta(hours=2), env={"DEVTO_API_KEY": "bad"})
+    assert report.errors == [] and any("page views" in line for line in report.skipped)
+    assert [tuple(r) for r in _devto_row(metrics)] == [("devto", 17, 4, None)]

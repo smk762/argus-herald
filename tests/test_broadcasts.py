@@ -29,6 +29,8 @@ def test_log_validate_edit_delete(tmp_path):
     x = log_broadcast(store, platform="x", url="https://twitter.com/dragonhound3/status/9?s=20", at="2026-12-16")
     assert store.logged_broadcast(x)["url"] == "https://x.com/dragonhound3/status/9"
     assert store.logged_broadcast(x)["platform"] == "twitter"
+    dev = log_broadcast(store, platform="Dev.to", url="https://dev.to/someone/a-post-1a2b", at="2026-12-16")
+    assert store.logged_broadcast(dev)["platform"] == "devto"
     for bad in (
         dict(platform="Re ddit", url="https://a.org"),
         dict(platform="hn", url="http://a.org"),

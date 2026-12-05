@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -119,6 +120,8 @@ PUBS = [TwitterPublisher(), PatreonPublisher()]
 
 def test_digest_mode_collects_github_and_dedupes_with_pypi(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    # every poll before the last runs before the 2026-11-16..11-30 window closes, whatever today is
+    BEFORE_CLOSE = datetime(2026, 11, 26, tzinfo=UTC)
     cfg = _config(tmp_path)
     store = Store(cfg.store_path)
     old = ("v0.4.0", "Studio 0.4", "", "2026-11-01T00:00:00Z", False, False)
@@ -129,7 +132,7 @@ def test_digest_mode_collects_github_and_dedupes_with_pypi(tmp_path, monkeypatch
         },
         pypi={"argus-lens": {"0.12.0": "2026-11-01T00:00:00Z"}},
     )
-    first = poll(cfg, store, http, PUBS)
+    first = poll(cfg, store, http, PUBS, now=BEFORE_CLOSE)
     assert sorted(e.project for e in first if e.kind == "baseline") == [
         "argus-lens",
         "argus-lens (github)",
@@ -145,14 +148,14 @@ def test_digest_mode_collects_github_and_dedupes_with_pypi(tmp_path, monkeypatch
         ("v0.5.0", "Studio 0.5", "### Added\n- Jobs view", "2026-11-19T00:00:00Z", False, False),
         ("v0.6.0rc1", "rc", "", "2026-11-20T00:00:00Z", False, True),
     )
-    events = poll(cfg, store, http, PUBS)
+    events = poll(cfg, store, http, PUBS, now=BEFORE_CLOSE)
     assert [(e.kind, e.project, e.version) for e in events] == [
         ("collect", "argus-studio (github)", "0.5.0"),
         ("collect", "argus-studio (github)", "0.6.0rc1"),
         ("collect", "argus-lens (github)", "0.13.0"),
     ]
     http.pypi["argus-lens"]["0.13.0"] = "2026-11-18T02:00:00Z"
-    poll(cfg, store, http, PUBS)
+    poll(cfg, store, http, PUBS, now=BEFORE_CLOSE)
     rows = {(r["source"], r["project"], r["version"]): r for r in store.releases(open_only=True)}
     assert set(rows) == {
         ("github", "argus-studio", "0.5.0"),
@@ -164,21 +167,15 @@ def test_digest_mode_collects_github_and_dedupes_with_pypi(tmp_path, monkeypatch
 
     # a PyPI release seen first keeps its row; the GitHub twin only adds notes
     http.pypi["argus-lens"]["0.14.0"] = "2026-11-25T00:00:00Z"
-    poll(cfg, store, http, PUBS)
+    poll(cfg, store, http, PUBS, now=BEFORE_CLOSE)
     http.releases["argus-lens"] = rest(("v0.14.0", "", "- Faster", "2026-11-25T00:00:00Z", False, False))
-    events = poll(cfg, store, http, PUBS)
+    events = poll(cfg, store, http, PUBS, now=BEFORE_CLOSE)
     assert ("collect", "notes added to the PyPI release") in [(e.kind, e.detail) for e in events]
     assert store.release("argus-lens", "0.14.0", "github") is None
     assert store.release("argus-lens", "0.14.0")["notes"] == "- Faster"
 
     # the digest page lists GitHub releases with source: github and versions oldest first
-    poll(
-        cfg,
-        store,
-        http,
-        PUBS,
-        now=__import__("datetime").datetime(2026, 11, 30, 1, tzinfo=__import__("datetime").timezone.utc),
-    )
+    poll(cfg, store, http, PUBS, now=datetime(2026, 11, 30, 1, tzinfo=UTC))
     page = (tmp_path / "site" / "2026-11-30-digest.md").read_text(encoding="utf-8")
     assert '  - { package: argus-studio, source: github, versions: ["0.5.0", "0.6.0rc1"] }' in page
     assert '  - { package: argus-lens, versions: ["0.13.0", "0.14.0"] }' in page
