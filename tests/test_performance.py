@@ -148,10 +148,24 @@ def test_two_platforms_one_with_engagements_only(env):
     found = perf(env)["atlas-loop"]
     bsky, x = found.platforms["bluesky"], found.platforms["twitter"]
     assert (bsky.measure, bsky.engagements, bsky.impressions, bsky.rating.label) == ("engagements", 2, None, WEAK)
+    # 6 baseline posts: the 5 above and the clip's own post, which is in its platform's baseline by design.
     assert (bsky.rating.ratio, bsky.rating.baseline_median, bsky.rating.baseline_posts) == (0.2, 10, 6)
     assert (x.measure, x.rating.label, x.rating.ratio) == ("impressions", WEAK, 0.4)
     assert found.summary() in ("bsky weak, x weak", "x weak, bsky weak")
     assert found.last_url == "https://bsky.app/profile/a.bsky.social/post/clip"
+
+
+def test_the_baseline_includes_the_clips_own_posts_on_purpose(env):
+    """One baseline per platform that every clip is held against, so a clip's own posts are in it
+    (see the module docstring). Here that moves the median: without the clip's post it would be 100
+    and the ratio 3.0."""
+    store, metrics, _ = env
+    baseline(store, metrics, "twitter", [100, 100, 100, 200, 200])
+    published(store, "twitter", "https://x.com/a/status/955", clip="atlas-loop", days_ago=2)
+    sample(metrics, "twitter", "https://x.com/a/status/955", impressions=300)
+
+    x = perf(env)["atlas-loop"].platforms["twitter"]
+    assert (x.rating.label, x.rating.ratio, x.rating.baseline_median, x.rating.baseline_posts) == (STRONG, 2.0, 150, 6)
 
 
 def test_latest_sample_wins(env):
