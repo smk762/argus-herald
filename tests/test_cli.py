@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from argus_herald.cli import main, parse_edit
@@ -337,3 +338,33 @@ def test_a_wall_clock_step_back_does_not_hold_off_the_next_poll(tmp_path, monkey
     finally:
         store.close()
     assert len(polls) == 2
+
+
+def test_an_engagement_run_with_errors_is_retried_sooner_than_the_hour(tmp_path, monkeypatch):
+    from argus_herald import cli, metrics
+    from argus_herald.config import load_config
+    from argus_herald.store import Store
+
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps({"pypi": {"projects": ["demo"]}, "store": {"path": str(tmp_path / "s.sqlite")}}), encoding="utf-8"
+    )
+    config = load_config(path)
+    store = Store(tmp_path / "s.sqlite")
+    errors: list[str] = []
+    monkeypatch.setattr(metrics, "collect_engagement", lambda *a: metrics.Report(errors=list(errors)))
+    clock = [1_000_000.0]
+    monkeypatch.setattr(cli.time, "time", lambda: clock[0])
+    try:
+        cli._engagement_hourly(config, store, None)
+        assert float(store.get_meta(cli.ENGAGEMENT_KEY)) == clock[0]  # a clean run waits the hour
+        errors.append("post_metrics mastodon: GET host failed with HTTP 503")
+        clock[0] += cli.ENGAGEMENT_EVERY
+        cli._engagement_hourly(config, store, None)
+        clock[0] += 600  # ten minutes
+        ran = []
+        monkeypatch.setattr(metrics, "collect_engagement", lambda *a: ran.append(1) or metrics.Report())
+        cli._engagement_hourly(config, store, None)
+        assert ran == [1]  # ten minutes after the failed run, not an hour
+    finally:
+        store.close()

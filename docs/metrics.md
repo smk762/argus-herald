@@ -62,7 +62,7 @@ argus-herald import x-analytics ~/Downloads/account_overview_analytics.csv
 argus-herald import x-week --end 2026-11-29 --impressions 9000 --engagements 310 --link-clicks 40 --profile-visits 55 --new-follows 16
 ```
 
-Importing the same post again adds a new sample, so a weekly import draws the curve for X as well. `slots suggest` uses this data.
+Each per-post import is stored as a new sample taken at import time, so importing every week draws the curve for X as well. Importing the same export twice adds a second sample with the same counts, not double the counts. `x-week` and the account overview replace the totals already stored for the same days. `slots suggest` uses this data.
 
 ## Site traffic
 
