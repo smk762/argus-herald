@@ -526,6 +526,29 @@ def test_a_publish_result_that_cannot_be_recorded_queues_no_mint_report(tmp_path
     store.close()
 
 
+@pytest.mark.parametrize(
+    ("status", "may_be_out"),
+    [(0, True), (503, True), (401, False), (429, False)],
+)
+def test_a_failed_publish_says_when_the_post_may_be_out_anyway(tmp_path, status, may_be_out):
+    from argus_herald.http import HttpError
+    from argus_herald.models import FAILED
+
+    store, http, draft = _approved_twitter(tmp_path)
+
+    class Failing(TwitterPublisher):
+        def publish(self, locked, env, http):
+            raise HttpError("POST", "https://api.x.com/2/tweets", status)
+
+    with pytest.raises(HttpError):
+        publish_draft(store, Failing("api"), store.get(draft.id), {}, http, gate=load_gate({}))
+    failed = store.get(draft.id)
+    assert failed.status == FAILED
+    assert ("may have gone out" in failed.error) is may_be_out
+    assert "HTTP" in failed.error
+    store.close()
+
+
 def test_the_mint_report_bookkeeping_never_fails_the_publish_it_follows(tmp_path, monkeypatch):
     import sqlite3
 

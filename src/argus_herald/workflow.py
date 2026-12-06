@@ -804,7 +804,7 @@ def publish_draft(
     try:
         result = publisher.publish(locked, env, http)
     except Exception as exc:
-        store.transition(draft.id, (PUBLISHING,), FAILED, expect=claim, error=str(exc)[:500])
+        store.transition(draft.id, (PUBLISHING,), FAILED, expect=claim, error=_publish_error(locked, exc))
         raise
     status = HANDED_OFF if result.handed_off else PUBLISHED
     done = store.transition(
@@ -827,6 +827,16 @@ def publish_draft(
     elif not result.handed_off:
         _queue_mint_report(store, draft.id)
     return result
+
+
+def _publish_error(draft: Draft, exc: Exception) -> str:
+    """The error kept on a FAILED draft. Only a 4xx is a clear refusal; after a timeout, a dropped
+    connection, a 5xx or an answer that couldn't be read, the post may be out, and publishing again
+    would post it twice. The person who retries is told to look first."""
+    text = str(exc)
+    if isinstance(exc, HttpError) and 400 <= exc.status < 500:
+        return text[:500]
+    return f"{text[:300]} (the post may have gone out anyway: check {draft.platform} before publishing again)"
 
 
 def _queue_mint_report(store: Store, draft_id: int, at: str | None = None) -> None:
