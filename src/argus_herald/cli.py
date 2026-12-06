@@ -560,6 +560,7 @@ def _collect_daily(config: Config, store: Store, http: HttpClient) -> None:
 
 ENGAGEMENT_KEY = "engagement_at"
 ENGAGEMENT_EVERY = 3600
+ENGAGEMENT_RETRY = 600  # after a run with errors: a missed +1h sample shouldn't wait a whole hour
 
 
 def _engagement_hourly(config: Config, store: Store, http: HttpClient) -> None:
@@ -575,7 +576,8 @@ def _engagement_hourly(config: Config, store: Store, http: HttpClient) -> None:
         report = collect_engagement(store, metrics, http, os.environ)
     finally:
         metrics.close()
-    store.set_meta(ENGAGEMENT_KEY, str(now))
+    # The throttle reads "last run"; a failed run is recorded as earlier so the next try comes sooner.
+    store.set_meta(ENGAGEMENT_KEY, str(now - ENGAGEMENT_EVERY + ENGAGEMENT_RETRY if report.errors else now))
     for line in report.errors:
         log.warning("engagement: %s", line)
 
