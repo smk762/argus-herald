@@ -511,8 +511,10 @@ DEVTO_POST = "https://dev.to/someone/argus-atlas-in-ten-minutes-1a2b"
 class DevTo:
     """dev.to's public article endpoint, and the author's own list (views) behind an api-key."""
 
-    def __init__(self, me_status=200):
+    def __init__(self, me_status=200, me_full=False, broken=()):
         self.me_status = me_status
+        self.me_full = me_full  # every page of the author's list is full
+        self.broken = broken  # article slugs that answer 503
         self.calls = []
 
     def request(self, method, url, body=None, headers=None):
@@ -521,7 +523,11 @@ class DevTo:
             if self.me_status != 200:
                 return self.me_status, b"{}"
             listed = [{"path": "/someone/argus-atlas-in-ten-minutes-1a2b", "page_views_count": 412}]
+            if self.me_full:
+                listed += [{"path": f"/someone/other-{i}", "page_views_count": 1} for i in range(99)]
             return 200, json.dumps(listed).encode()
+        if any(url.endswith(f"/{slug}") for slug in self.broken):
+            return 503, b"{}"
         if url.endswith("/articles/someone/argus-atlas-in-ten-minutes-1a2b"):
             return 200, json.dumps({"public_reactions_count": 17, "comments_count": 4}).encode()
         return 404, b"{}"
@@ -568,3 +574,39 @@ def test_a_refused_devto_key_costs_the_views_only(tmp_path):
     report = collect_posts(metrics, DevTo(me_status=401), T0 + timedelta(hours=2), env={"DEVTO_API_KEY": "bad"})
     assert report.errors == [] and any("page views" in line for line in report.skipped)
     assert [tuple(r) for r in _devto_row(metrics)] == [("devto", 17, 4, None)]
+
+
+def test_one_devto_article_that_fails_costs_only_its_own_sample(tmp_path):
+    metrics = _metrics(tmp_path)
+    _broadcast(metrics, "devto", "https://dev.to/someone/broken-1")
+    _broadcast(metrics, "devto", DEVTO_POST)
+    report = collect_posts(metrics, DevTo(broken=("broken-1",)), T0 + timedelta(hours=2), env={})
+    assert report.errors == []
+    assert any("broken-1" in line and "503" in line for line in report.skipped)
+    assert [tuple(r) for r in _devto_row(metrics)] == [("devto", 17, 4, None)]
+
+
+def test_devto_views_cut_off_at_the_page_cap_are_reported(tmp_path):
+    metrics = _metrics(tmp_path)
+    _broadcast(metrics, "devto", DEVTO_POST)
+    report = collect_posts(metrics, DevTo(me_full=True), T0 + timedelta(hours=2), env={"DEVTO_API_KEY": "k"})
+    assert any("first 1000 articles" in line for line in report.skipped)
+    assert [tuple(r) for r in _devto_row(metrics)] == [("devto", 17, 4, 412)]  # what was read is kept
+
+
+def test_one_mastodon_status_that_fails_costs_only_its_own_sample(tmp_path):
+    class Busy(Fake):
+        def request(self, method, url, body=None, headers=None):
+            if url.endswith("/api/v1/statuses/113000000000000002"):
+                self.calls.append(url)
+                return 429, b"{}"
+            return super().request(method, url, body, headers)
+
+    metrics = _metrics(tmp_path)
+    _broadcast(metrics, "mastodon", "https://mapstodon.space/@dragonhound/113000000000000002")
+    _broadcast(metrics, "mastodon", TOOT)
+    report = collect_posts(metrics, Busy(), T0 + timedelta(hours=2), env={})
+    assert report.errors == []
+    assert any("113000000000000002" in line and "429" in line for line in report.skipped)
+    rows = metrics.conn.execute("SELECT external_id, likes FROM post_metrics").fetchall()
+    assert [tuple(r) for r in rows] == [(TOOT, 5)]

@@ -187,11 +187,14 @@ def mastodon_samples(http: Http, posts: list[Post], now: datetime) -> tuple[list
         base, status_id = ref
         try:
             item = _get(http, f"{base}/api/v1/statuses/{status_id}")
-        except HttpError as exc:
-            if exc.status in (404, 410):
+        except (HttpError, OSError, ValueError) as exc:
+            # One status that can't be read (rate limited, private, a server error) costs that sample
+            # alone: the rest are still taken, and this one is due again on the next run.
+            if isinstance(exc, HttpError) and exc.status in (404, 410):
                 problems.append(f"mastodon: {post.url} not found (deleted?)")
-                continue
-            raise
+            else:
+                problems.append(f"mastodon: can't fetch {post.url}: {exc}")
+            continue
         rows.append(
             _row(
                 post,
@@ -223,12 +226,15 @@ def devto_ref(url: str) -> tuple[str, str] | None:
     return (match.group(1), match.group(2)) if match else None
 
 
+DEVTO_PAGES = 10
+
+
 def _devto_views(http: Http, api_key: str) -> tuple[dict[str, int], str | None]:
     """Page views per article path ("/user/slug") for the key's owner, or a problem line.
 
     Only the author can see views, so a failed or refused list costs the views and nothing else."""
     views: dict[str, int] = {}
-    for page in range(1, 11):  # 1000 articles is plenty; the cap keeps a runaway list finite
+    for page in range(1, DEVTO_PAGES + 1):  # the cap keeps a runaway list finite
         url = f"{DEVTO}/articles/me/all?per_page=100&page={page}"
         try:
             status, body = http.request("GET", url, headers={"Accept": "application/json", "api-key": api_key})
@@ -243,8 +249,8 @@ def _devto_views(http: Http, api_key: str) -> tuple[dict[str, int], str | None]:
             if isinstance(item, dict) and item.get("path") and item.get("page_views_count") is not None:
                 views[str(item["path"]).rstrip("/")] = item["page_views_count"]
         if len(items) < 100:
-            break
-    return views, None
+            return views, None
+    return views, f"devto: page views stop at the first {DEVTO_PAGES * 100} articles; later ones have none"
 
 
 def devto_samples(http: Http, posts: list[Post], now: datetime, api_key: str = "") -> tuple[list[dict], list[str]]:
@@ -262,11 +268,13 @@ def devto_samples(http: Http, posts: list[Post], now: datetime, api_key: str = "
         user, slug = ref
         try:
             item = _get(http, f"{DEVTO}/articles/{quote(user, safe='')}/{quote(slug, safe='')}")
-        except HttpError as exc:
-            if exc.status in (404, 410):
+        except (HttpError, OSError, ValueError) as exc:
+            # As for Mastodon: one article that can't be read doesn't cost the others their samples.
+            if isinstance(exc, HttpError) and exc.status in (404, 410):
                 problems.append(f"devto: {post.url} not found (deleted or unpublished?)")
-                continue
-            raise
+            else:
+                problems.append(f"devto: can't fetch {post.url}: {exc}")
+            continue
         if not isinstance(item, dict):
             problems.append(f"devto: can't read {post.url}: the answer isn't an object")
             continue
