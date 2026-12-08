@@ -142,6 +142,10 @@ class HttpClient:
     def _send(
         self, method: str, url: str, body: bytes | None, headers: Mapping[str, str] | None, limit: int | None
     ) -> tuple[int, bytes]:
+        # request() has already held the URL to its own rule; whatever reaches the opener is http(s),
+        # since urllib's default opener would also read file:, ftp: and data: URLs.
+        if urlparse(url).scheme not in ("http", "https"):
+            raise ValueError("URLs must use https:// or http://")
         merged = {"User-Agent": USER_AGENT}
         if headers:
             merged.update(headers)
