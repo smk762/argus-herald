@@ -160,3 +160,11 @@ def test_read_text_checks_any_other_http_after_the_fact():
 
     with pytest.raises(BodyTooLarge):
         read_text(Fake(), "https://example.org/notes.md", limit=100)
+
+
+@pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://example.org/x", "data:text/plain,hi"])
+def test_send_opens_only_http_and_https(url):
+    client = HttpClient()
+    client._opener = _Serves(_Response(AssertionError("never opened")))
+    with pytest.raises(ValueError, match="https:// or http://"):
+        client._send("GET", url, None, None, None)

@@ -416,3 +416,14 @@ def test_the_poster_token_is_never_read_from_the_suite_file(tmp_path, monkeypatc
     note = mint.report_note(store, confirmed, {}, http)  # the address is found, the token is not
     assert "ARGUS_MINT_POSTER_TOKEN" in note and "next poll" in note
     assert not store.mint_report(draft_id)["reported_at"]
+
+
+def test_the_attached_image_is_the_cleaned_copy_whose_hash_was_checked(tmp_path):
+    cfg, store, http, image = _ready(tmp_path)
+    assert [e.kind for e in poll(cfg, store, http, PUBS, env=ENV)] == ["draft"]
+    for draft in store.list_drafts():
+        (media,) = store.media(draft.id)
+        attached = Path(media["path"])
+        # The file posted lives in the cleaned folder, not the raw download, and is the bytes mint reviewed.
+        assert attached.parent == cfg.media_root / "clean"
+        assert hashlib.sha256(attached.read_bytes()).hexdigest() == http.items[0]["image_sha256"]
