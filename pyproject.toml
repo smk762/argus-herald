@@ -10,6 +10,18 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 authors = [{ name = "smk762" }]
+keywords = [
+    "release-announcements",
+    "changelog",
+    "pypi",
+    "github-releases",
+    "developer-marketing",
+    "package-publishing",
+    "argus-suite",
+    "release-notes",
+    "python-packaging",
+    "engagement-metrics",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -50,6 +62,7 @@ Homepage = "https://dragonhound.dev/packages/herald/"
 Documentation = "https://docs.dragonhound.dev/packages/herald/"
 Repository = "https://github.com/smk762/argus-herald"
 Issues = "https://github.com/smk762/argus-herald/issues"
+"Argus suite" = "https://dragonhound.dev/#suite"
 
 [tool.hatch.version]
 source = "vcs"
