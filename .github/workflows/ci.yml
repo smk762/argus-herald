@@ -21,6 +21,7 @@ jobs:
       test-workers: 4
       ruff-version: "0.15.16"
       test-extras: "dev,claude"
+      post-test: "uv run --no-sync python -m argus_cortex.settings --env-example argus_herald.declared:SETTINGS --check"
 
   ui-properties:
     # Bombadil explores the review UI (seeded store, fake publishers) in light, dark and

@@ -19,17 +19,18 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
-import os
 import re
 import stat
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DENYLIST_ENV = "ARGUS_HERALD_OPSEC_DENYLIST"
+from argus_herald import declared
+
+DENYLIST_ENV = declared.OPSEC_DENYLIST.name
 DEFAULT_DENYLIST = Path.home() / ".config" / "argus-herald" / "opsec-denylist.txt"
 # The auditor keeps its own list. Terms added to either list are enforced by both tools.
-AUDITOR_DENYLIST_ENV = "AI_AUDIT_OPSEC_DENYLIST"
+AUDITOR_DENYLIST_ENV = declared.AUDITOR_DENYLIST.name
 AUDITOR_DENYLIST = Path.home() / ".config" / "ai-code-auditor" / "opsec-denylist.txt"
 
 # Where a value starts and ends. Underscores around it (Markdown emphasis) are not part of it; one that joins
@@ -206,18 +207,18 @@ class Gate:
 
 def load_gate(privacy: Mapping[str, object] | None = None, env: Mapping[str, str] | None = None) -> Gate:
     """Build the gate from config's `privacy` block and the private deny-list file(s)."""
-    env = os.environ if env is None else env
     privacy = privacy or {}
     warnings: list[str] = []
-    path = Path(env.get(DENYLIST_ENV) or DEFAULT_DENYLIST).expanduser()
+    path = Path(declared.read(declared.OPSEC_DENYLIST, env) or DEFAULT_DENYLIST).expanduser()
     if not path.is_file():
         raise GateUnavailable(
             f"The privacy deny-list is missing ({path}). Approve and publish stay refused until it "
             f"exists: one private term per line, outside any repository. {DENYLIST_ENV} overrides the path."
         )
     terms = _read_terms(path, warnings)
-    auditor = Path(env.get(AUDITOR_DENYLIST_ENV) or AUDITOR_DENYLIST).expanduser()
-    if env.get(AUDITOR_DENYLIST_ENV) and not auditor.is_file():
+    named = declared.read(declared.AUDITOR_DENYLIST, env)
+    auditor = Path(named or AUDITOR_DENYLIST).expanduser()
+    if named and not auditor.is_file():
         # A list someone named must be read. Only the default place may be absent.
         raise GateUnavailable(
             f"The auditor deny-list named by {AUDITOR_DENYLIST_ENV} is missing ({auditor}). Approve and "

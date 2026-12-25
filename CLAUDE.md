@@ -26,6 +26,7 @@ Not checked out? Read https://github.com/smk762/argus-cortex/blob/dev/SUITE.md
 
 - `cli.py` — argparse CLI, entry point `argus-herald`; `watch` is the long-running loop.
 - `config.py` — YAML/JSON config; secrets only ever come from the environment (`.env`).
+- `declared.py` — every variable herald reads, once; `.env.example` is generated from it (`make env-example`) and CI checks it. Read one with `declared.read(setting, env)`, never `Setting.get()`, which would also read the suite file.
 - `store.py` / `models.py` / `workflow.py` — the SQLite draft queue and its state machine (`Store.transition`, the privacy gate in `enforce_gate`).
 - `privacy.py` — the fail-closed gate: approve and publish are refused while the private deny-list is missing.
 - `clips.py` — the demo clip registry (`clips` table; `draft_media.clip_id` and `logged_broadcasts.clip_id` record which posts used a clip).

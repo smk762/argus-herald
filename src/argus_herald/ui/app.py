@@ -22,7 +22,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 from starlette.websockets import WebSocketClose
 
-from argus_herald import mint
+from argus_herald import declared, mint
 from argus_herald.config import Config, Destination
 from argus_herald.http import Http, HttpClient, HttpError
 from argus_herald.models import APPROVED, FAILED, HANDED_OFF, PENDING, POST_KINDS, PUBLISHING, STATUSES, Draft, Post
@@ -149,7 +149,7 @@ def _public_url(url: str) -> str | None:
 def assert_ui_bind(host: str, env: Mapping[str, str]) -> None:
     if host in {"127.0.0.1", "::1", "localhost"}:
         return
-    if (env.get("ARGUS_HERALD_UI_TOKEN") or "").strip():
+    if declared.read(declared.UI_TOKEN, env).strip():
         return
     raise PermissionError(
         f"Refusing to listen on {host} without ARGUS_HERALD_UI_TOKEN. The review UI can publish posts."
@@ -172,7 +172,7 @@ def create_app(
     http: Http | None = None,
 ) -> Starlette:
     settings = dict(env or {})
-    token = (settings.get("ARGUS_HERALD_UI_TOKEN") or "").strip()
+    token = declared.read(declared.UI_TOKEN, settings).strip()
     secret = _session_key(_session_secret(config, settings), token)
     templates = Jinja2Templates(directory=str(_ROOT / "templates"))
     templates.env.filters["http_url"] = http_url
@@ -564,7 +564,7 @@ _LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
 def _untokened_hosts(settings: Mapping[str, str]) -> frozenset[str]:
     """The Host names a UI without a token answers: this machine's, and ARGUS_HERALD_UI_URL's."""
     try:
-        named = urlsplit((settings.get("ARGUS_HERALD_UI_URL") or "").strip()).hostname
+        named = urlsplit(declared.read(declared.UI_URL, settings).strip()).hostname
     except ValueError:  # malformed, such as "http://[::1": answer on the loopback names only
         named = None
     return _LOOPBACK_NAMES | ({named.lower()} if named else set())
@@ -601,7 +601,7 @@ class _LoopbackHostOnly:
 def _session_secret(config: Config, settings: Mapping[str, str]) -> str:
     """ARGUS_HERALD_UI_SECRET, else one generated once and kept beside the store (mode 0600),
     so a restart doesn't sign everyone out. Falls back to a per-process secret if it can't be kept."""
-    given = (settings.get("ARGUS_HERALD_UI_SECRET") or "").strip()
+    given = declared.read(declared.UI_SECRET, settings).strip()
     if given:
         return given
     path = config.store_path.parent / "ui-secret"

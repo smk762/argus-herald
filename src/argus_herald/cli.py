@@ -16,6 +16,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from argus_herald import declared
 from argus_herald.config import (
     Config,
     ConfigError,
@@ -318,7 +319,7 @@ def cmd_clips(config: Config, store: Store, args: argparse.Namespace, http) -> i
     if action == "refresh":
         if rest:
             raise ReviewError("Usage: argus-herald clips refresh")
-        summary = freshness.refresh(store, http, config, (os.environ.get("GITHUB_TOKEN") or "").strip())
+        summary = freshness.refresh(store, http, config, declared.read(declared.GITHUB_TOKEN).strip())
         print(f"Checked {summary.line}")
         for line in summary.errors:
             print(f"error {line}", file=sys.stderr)
@@ -668,11 +669,14 @@ def _metrics_sources(config: Config, env: Mapping[str, str]) -> None:
 
     accounts = config.accounts
     rows = [
-        ("GitHub traffic", "" if env.get("GITHUB_TOKEN", "").strip() else "missing GITHUB_TOKEN"),
+        ("GitHub traffic", "" if declared.read(declared.GITHUB_TOKEN, env).strip() else "missing GITHUB_TOKEN"),
         ("Bluesky", accounts.bluesky or "set accounts.bluesky"),
         ("Mastodon", accounts.mastodon or "set accounts.mastodon"),
-        ("YouTube subs", "" if env.get("YOUTUBE_API_KEY", "").strip() else "missing YOUTUBE_API_KEY"),
-        ("dev.to views", "" if env.get("DEVTO_API_KEY", "").strip() else "missing DEVTO_API_KEY (likes work without)"),
+        ("YouTube subs", "" if declared.read(declared.YOUTUBE_API_KEY, env).strip() else "missing YOUTUBE_API_KEY"),
+        (
+            "dev.to views",
+            "" if declared.read(declared.DEVTO_API_KEY, env).strip() else "missing DEVTO_API_KEY (likes work without)",
+        ),
         ("X", "manual: import x-account, x-analytics, x-week"),
     ]
     missing = site_configured(env)
@@ -765,7 +769,7 @@ def cmd_poll(config: Config, store: Store, http: HttpClient, publishers: list[Pu
         if event.kind == "error":
             errors += 1
     drafts = [draft for draft_id in new_ids if (draft := store.get(draft_id))]
-    review = (os.environ.get("ARGUS_HERALD_UI_URL") or "").strip()
+    review = declared.read(declared.UI_URL).strip()
     if drafts and review:
         print(f"Review {review}")
     if drafts:
@@ -834,7 +838,7 @@ def _remind_pending(store: Store, http: HttpClient) -> None:
     now = datetime.now(UTC).replace(microsecond=0)
     if not reminder_due(store.get_meta(REMINDER_KEY), now):
         return
-    review = (os.environ.get("ARGUS_HERALD_UI_URL") or "").strip()
+    review = declared.read(declared.UI_URL).strip()
     print(f"Reminder: {len(pending)} draft(s) still waiting" + (f" — {review}" if review else ""))
     try:
         notify_review(http, os.environ, pending, event="drafts.waiting")
@@ -850,14 +854,14 @@ def _mark_reminder(store: Store, now: datetime | None = None) -> None:
 
 
 def _desktop_notify(drafts: list[Draft], *, still_waiting: bool = False) -> None:
-    review = (os.environ.get("ARGUS_HERALD_UI_URL") or "").strip()
+    review = declared.read(declared.UI_URL).strip()
     notice = desktop_notice(drafts, review, still_waiting=still_waiting)
     if notice is not None:
         _notify_text(*notice)
 
 
 def _notify_text(summary: str, body: str) -> None:
-    flag = (os.environ.get("ARGUS_HERALD_DESKTOP_NOTIFY") or "1").strip().lower()
+    flag = declared.read(declared.DESKTOP_NOTIFY).strip().lower()
     binary = shutil.which("notify-send")
     if flag in {"0", "false", "no", "off"} or not binary:
         return
@@ -943,6 +947,7 @@ def cmd_edit(store: Store, publishers: Mapping[str, Publisher], draft_id: int) -
     draft = _one(store, draft_id)
     publisher = _publisher(publishers, draft.platform)
     original = f"title: {draft.title}\n\n{draft.body}\n"
+    # The desktop's variables, not herald's: not in declared.py.
     editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
     try:
         command = shlex.split(editor)  # "code --wait", "emacsclient -t"
@@ -1238,7 +1243,7 @@ def cmd_confirm(store: Store, draft_id: int, url: str | None = None, http: HttpC
 
 
 def cmd_healthcheck() -> int:
-    raw = os.environ.get("ARGUS_HERALD_HEARTBEAT")
+    raw = declared.read(declared.HEARTBEAT)
     if not raw:
         print("ARGUS_HERALD_HEARTBEAT is not set", file=sys.stderr)
         return 1
@@ -1559,7 +1564,7 @@ def _handoff(draft: Draft, destination: Destination | None, publisher: Publisher
 
 
 def _heartbeat(config: Config) -> None:
-    raw = os.environ.get("ARGUS_HERALD_HEARTBEAT")
+    raw = declared.read(declared.HEARTBEAT)
     if not raw:
         return
     path = Path(raw)

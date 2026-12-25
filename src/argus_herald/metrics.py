@@ -30,6 +30,7 @@ from urllib.parse import quote
 
 from argus_cortex.timestamps import utc_now_iso
 
+from argus_herald import declared
 from argus_herald.config import Config
 from argus_herald.engagement import collect_posts, collect_site, site_configured
 from argus_herald.http import Http, HttpError
@@ -230,7 +231,7 @@ def collect(
     config: Config, store: Store, metrics: Metrics, http: Http, env: Mapping[str, str], *, since: date | None = None
 ) -> Report:
     report = Report()
-    token = (env.get("GITHUB_TOKEN") or "").strip()
+    token = declared.read(declared.GITHUB_TOKEN, env).strip()
     owner, prefix = config.discover_owner, config.discover_prefix
     repos: list[str] = []
     if owner:
@@ -616,7 +617,7 @@ def _accounts(report: Report, metrics: Metrics, http: Http, config: Config, env:
         jobs.append(("bluesky", accounts.bluesky, lambda: bluesky_counts(http, accounts.bluesky)))
     if accounts.mastodon:
         jobs.append(("mastodon", accounts.mastodon, lambda: mastodon_counts(http, *accounts.mastodon_parts)))
-    key = (env.get("YOUTUBE_API_KEY") or "").strip()
+    key = declared.read(declared.YOUTUBE_API_KEY, env).strip()
     if accounts.youtube and key:
         jobs.append(("youtube", accounts.youtube, lambda: youtube_counts(http, accounts.youtube, key)))
     elif accounts.youtube:

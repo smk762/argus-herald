@@ -12,6 +12,7 @@ from typing import Any
 
 from packaging.utils import canonicalize_name
 
+from argus_herald import declared
 from argus_herald.feeds import FeedSource, youtube_feed_url
 
 _SECRET_KEY = re.compile(
@@ -230,10 +231,7 @@ class DigestSettings:
 def resolve_config_path(explicit: str | None) -> Path:
     if explicit:
         return Path(explicit)
-    env = os.environ.get("ARGUS_HERALD_CONFIG")
-    if env:
-        return Path(env)
-    return Path("config.yaml")
+    return Path(declared.read(declared.CONFIG))
 
 
 def load_config(path: Path) -> Config:
@@ -272,7 +270,7 @@ def load_config(path: Path) -> Config:
     if interval < 60:
         interval = 60
     store_path = Path(str(store.get("path") or ".argus-herald/state.sqlite")).expanduser()
-    env_store = os.environ.get("ARGUS_HERALD_STORE")
+    env_store = declared.read(declared.STORE)
     if env_store:
         store_path = Path(env_store).expanduser()
     sources = data.get("sources") or {}

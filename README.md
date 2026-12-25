@@ -42,7 +42,7 @@ argus-herald init
 
 From a checkout, `make install` creates `.venv` with the test extras (it needs [uv](https://docs.astral.sh/uv/)). `make test` and `make lint` run what CI runs. `argus-herald init --example dragonhound` starts from the suite's own config instead of a blank one.
 
-`init --example dragonhound` copies `examples/dragonhound.yaml` to `config.yaml` and `.env.example` to `.env`. That fixture tracks [dragonhound_dev](https://pypi.org/user/dragonhound_dev/) and names [dragonhound3](https://x.com/dragonhound3) and [AtlasRealms](https://www.patreon.com/c/AtlasRealms). Discord and Telegram are present and disabled until a channel exists. For any other maintainer, run `argus-herald init` and edit `config.yaml`.
+`init --example dragonhound` copies `examples/dragonhound.yaml` to `config.yaml` and `.env.example` to `.env`, where every line is commented out: uncomment what you use. That fixture tracks [dragonhound_dev](https://pypi.org/user/dragonhound_dev/) and names [dragonhound3](https://x.com/dragonhound3) and [AtlasRealms](https://www.patreon.com/c/AtlasRealms). Discord and Telegram are present and disabled until a channel exists. For any other maintainer, run `argus-herald init` and edit `config.yaml`.
 
 PyPI documents per-project RSS, not a feed of one user's projects, and the profile page often answers with a client challenge. `argus-herald discover` prints project names when the profile is readable. Otherwise keep the explicit `pypi.projects` list.
 
