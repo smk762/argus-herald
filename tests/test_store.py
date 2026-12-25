@@ -28,6 +28,16 @@ def test_a_pypi_release_keeps_what_was_set_on_its_github_twin(tmp_path):
     store.close()
 
 
+def test_only_a_new_release_row_is_reported_as_added(tmp_path):
+    store = Store(tmp_path / "s.sqlite")
+    assert _add(store, "github") is True
+    assert _add(store, "pypi") is False  # the GitHub row became the PyPI one: no new row
+    assert [row["source"] for row in store.releases()] == ["pypi"]
+    assert _add(store, "pypi") is False
+    assert _add(store, "pypi", version="0.5.0") is True
+    store.close()
+
+
 def test_a_merge_that_meets_an_existing_pypi_row_loses_nothing(tmp_path):
     store = Store(tmp_path / "s.sqlite")
     _add(store, "github", notes="GitHub notes")
