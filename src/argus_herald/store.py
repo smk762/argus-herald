@@ -365,7 +365,7 @@ class Store:
         source: str = "pypi",
     ) -> bool:
         """Record a release for the digest. A version on both PyPI and GitHub is kept once, under
-        pypi, with the GitHub notes. Returns True when a new row was added."""
+        pypi, with the GitHub notes. Returns True only when a new row was added, not when a twin was merged."""
         other = "github" if source == "pypi" else "pypi" if source == "github" else None
         twin = self.release(project, version, other) if other else None
         if twin is not None and source == "github":
@@ -379,12 +379,12 @@ class Store:
             released_at = min(released_at or twin["released_at"], twin["released_at"])
             # One statement turns the GitHub row into the PyPI one: nothing is lost if the process
             # stops here, and what a person set on it (excluded) stays.
-            cur = self.conn.execute(
+            self.conn.execute(
                 "UPDATE OR IGNORE releases SET source = ?, released_at = ?, summary = ?, notes = ?, url = ? "
                 "WHERE id = ?",
                 (source, released_at, summary, notes, url, twin["id"]),
             )
-            return bool(cur.rowcount)
+            return False  # the same row under its PyPI source, not a new one
         cur = self.conn.execute(
             "INSERT OR IGNORE INTO releases (source, project, version, released_at, seen_at, summary, notes, url) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
