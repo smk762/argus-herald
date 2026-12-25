@@ -1,6 +1,6 @@
 UV ?= uv
 
-.PHONY: help install lint format test check build clean
+.PHONY: help install lint format test check env-example build clean
 
 help:  ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -23,6 +23,9 @@ check: lint test  ## Run before pushing: the lint and tests CI runs
 TEST_WORKERS ?= 4
 test:  ## Run the test suite
 	$(UV) run --no-sync pytest --tb=short -q -n $(TEST_WORKERS)
+
+env-example:  ## Regenerate .env.example from src/argus_herald/declared.py
+	$(UV) run --no-sync python -m argus_cortex.settings --env-example argus_herald.declared:SETTINGS
 
 build:  ## Build sdist + wheel
 	$(UV) build

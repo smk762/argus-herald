@@ -20,6 +20,7 @@ from urllib.parse import quote
 
 from packaging.utils import canonicalize_name
 
+from argus_herald import declared
 from argus_herald.config import Config
 from argus_herald.http import Http, HttpError
 from argus_herald.pypi import ProfileUnavailable, discover_projects, project_json_url
@@ -76,7 +77,7 @@ def check_projects(config: Config, http: Http, env: Mapping[str, str]) -> Drift:
 
     owner, prefix = config.discover_owner, config.discover_prefix
     if owner:
-        token = (env.get("GITHUB_TOKEN") or "").strip()
+        token = declared.read(declared.GITHUB_TOKEN, env).strip()
         try:
             repos = _github_repos(http, owner, token)
         except (HttpError, OSError, ValueError) as exc:

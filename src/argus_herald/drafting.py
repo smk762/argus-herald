@@ -32,6 +32,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from argus_cortex.gpu import GpuCoordinator, GpuLeaseRefused, GpuLeaseTimeout, NullCoordinator, coordinator_from_env
 
+from argus_herald import declared
 from argus_herald.config import Audience, DraftingSettings
 from argus_herald.http import Http, HttpClient, HttpError, LanHttpClient, check_lan_url
 from argus_herald.models import Post
@@ -180,8 +181,8 @@ class AnthropicBackend(Backend):
 def backend_from(settings: DraftingSettings, env: Mapping[str, str], http: Http) -> Backend | None:
     """The configured backend, or None for templates. Raises DraftingError when misconfigured."""
     if settings.backend == "openai_compatible":
-        base = (env.get("ARGUS_HERALD_LLM_BASE_URL") or "").strip()
-        model = (env.get("ARGUS_HERALD_LLM_MODEL") or "").strip() or settings.model
+        base = declared.read(declared.LLM_BASE_URL, env).strip()
+        model = declared.read(declared.LLM_MODEL, env).strip() or settings.model
         if not base or not model:
             raise DraftingError("Set ARGUS_HERALD_LLM_BASE_URL and ARGUS_HERALD_LLM_MODEL in .env")
         _check_local_url(base)
@@ -190,7 +191,7 @@ def backend_from(settings: DraftingSettings, env: Mapping[str, str], http: Http)
             gpu = coordinator_from_env()
         except ValueError as exc:  # an unknown ARGUS_GPU_COORDINATOR
             raise DraftingError(str(exc)) from exc
-        return OpenAICompatible(client, base, model, (env.get("ARGUS_HERALD_LLM_API_KEY") or "").strip(), gpu)
+        return OpenAICompatible(client, base, model, declared.read(declared.LLM_API_KEY, env).strip(), gpu)
     if settings.backend == "anthropic":
         return AnthropicBackend(settings.model or DEFAULT_CLAUDE_MODEL, settings.effort, settings.timeout)
     return None

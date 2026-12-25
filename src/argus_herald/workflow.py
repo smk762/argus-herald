@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from packaging.utils import canonicalize_name
 
+from argus_herald import declared
 from argus_herald.config import Config
 from argus_herald.feeds import FeedItem, FeedSource, read_feed
 from argus_herald.http import Http, HttpError, check_url, send_json
@@ -282,7 +283,7 @@ def poll_github(
     source = config.github
     if source is None:
         return []
-    token = ((env if env is not None else os.environ).get("GITHUB_TOKEN") or "").strip()
+    token = declared.read(declared.GITHUB_TOKEN, env).strip()
     events: list[PollEvent] = []
     repos = list(source.repos)
     if not repos:
@@ -643,7 +644,7 @@ def desktop_notice(drafts: list[Draft], review_url: str, *, still_waiting: bool 
 
 
 def notify_review(http: Http, env: Mapping[str, str], drafts: list[Draft], *, event: str = "drafts.created") -> None:
-    url = (env.get("ARGUS_HERALD_REVIEW_WEBHOOK") or "").strip()
+    url = declared.read(declared.REVIEW_WEBHOOK, env).strip()
     if not url or not drafts:
         return
     check_url(url)
@@ -663,7 +664,7 @@ def notify_review(http: Http, env: Mapping[str, str], drafts: list[Draft], *, ev
             for draft in drafts
         ],
     }
-    review_url = (env.get("ARGUS_HERALD_UI_URL") or "").strip()
+    review_url = declared.read(declared.UI_URL, env).strip()
     if review_url:
         payload["review_url"] = review_url
     status, _body = send_json(http, url, payload)

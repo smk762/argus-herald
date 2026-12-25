@@ -11,6 +11,9 @@ from collections.abc import Mapping
 from importlib.metadata import entry_points
 from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
 
+from argus_cortex.settings import Setting
+
+from argus_herald import declared
 from argus_herald.config import Audience, Config, Destination, Schedule
 from argus_herald.http import Http, send_json
 from argus_herald.media import PATREON_LIMITS, X_LIMITS, MediaLimits
@@ -116,8 +119,8 @@ class PublishRejected(ValueError):
         self.status = status
 
 
-def _require(env: Mapping[str, str], names: tuple[str, ...]) -> list[str]:
-    return [name for name in names if not (env.get(name) or "").strip()]
+def _require(env: Mapping[str, str], settings: tuple[Setting, ...]) -> list[str]:
+    return [setting.name for setting in settings if not declared.read(setting, env).strip()]
 
 
 def _headline(release: Release) -> str:
@@ -183,7 +186,7 @@ class TwitterPublisher(Publisher):
             return []
         return _require(
             env,
-            ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_TOKEN_SECRET"),
+            (declared.X_API_KEY, declared.X_API_SECRET, declared.X_ACCESS_TOKEN, declared.X_ACCESS_TOKEN_SECRET),
         )
 
     def validate(self, title: str, body: str) -> None:
@@ -208,10 +211,10 @@ class TwitterPublisher(Publisher):
         header = authorization_header(
             "POST",
             url,
-            env["X_API_KEY"],
-            env["X_API_SECRET"],
-            env["X_ACCESS_TOKEN"],
-            env["X_ACCESS_TOKEN_SECRET"],
+            declared.read(declared.X_API_KEY, env),
+            declared.read(declared.X_API_SECRET, env),
+            declared.read(declared.X_ACCESS_TOKEN, env),
+            declared.read(declared.X_ACCESS_TOKEN_SECRET, env),
         )
         status, body = send_json(http, url, {"text": draft.body}, headers={"Authorization": header})
         if status not in (200, 201):
@@ -236,7 +239,7 @@ class DiscordPublisher(Publisher):
         return Rendered(title=f"{release.project} {release.version}", body=body)
 
     def missing_secrets(self, env: Mapping[str, str]) -> list[str]:
-        return _require(env, ("DISCORD_WEBHOOK_URL",))
+        return _require(env, (declared.DISCORD_WEBHOOK_URL,))
 
     def validate(self, title: str, body: str) -> None:
         if len(body) > self.limit:
@@ -247,7 +250,7 @@ class DiscordPublisher(Publisher):
         if missing:
             raise PublishConfigError("Missing DISCORD_WEBHOOK_URL")
         self.validate(draft.title, draft.body)
-        url = _discord_url(env["DISCORD_WEBHOOK_URL"])
+        url = _discord_url(declared.read(declared.DISCORD_WEBHOOK_URL, env))
         # Release notes are other people's text: nothing in them may ping @everyone, a role or a user.
         status, body = send_json(http, url, {"content": draft.body, "allowed_mentions": {"parse": []}})
         if status not in (200, 204):
@@ -279,7 +282,7 @@ class TelegramPublisher(Publisher):
         return Rendered(title=f"{release.project} {release.version}", body=body)
 
     def missing_secrets(self, env: Mapping[str, str]) -> list[str]:
-        return _require(env, ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"))
+        return _require(env, (declared.TELEGRAM_BOT_TOKEN, declared.TELEGRAM_CHAT_ID))
 
     def validate(self, title: str, body: str) -> None:
         if len(html_text(body)) > self.limit:
@@ -290,7 +293,7 @@ class TelegramPublisher(Publisher):
         if missing:
             raise PublishConfigError(f"Missing {', '.join(missing)}")
         self.validate(draft.title, draft.body)
-        token = env["TELEGRAM_BOT_TOKEN"].strip()
+        token = declared.read(declared.TELEGRAM_BOT_TOKEN, env).strip()
         if "/" in token or not token:
             raise PublishConfigError("TELEGRAM_BOT_TOKEN is not usable")
         url = f"https://api.telegram.org/bot{token}/sendMessage"
@@ -298,7 +301,7 @@ class TelegramPublisher(Publisher):
             http,
             url,
             {
-                "chat_id": env["TELEGRAM_CHAT_ID"].strip(),
+                "chat_id": declared.read(declared.TELEGRAM_CHAT_ID, env).strip(),
                 "text": html_text(draft.body),
                 "parse_mode": "HTML",
             },

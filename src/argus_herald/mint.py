@@ -31,6 +31,7 @@ from urllib.parse import quote
 from argus_cortex.hashing import sha256_file
 from argus_cortex.peers import OFF, PeerRefused, peer_url
 
+from argus_herald import declared
 from argus_herald.config import Config
 from argus_herald.http import BodyTooLarge, Http, HttpClient, HttpError, LanHttpClient, check_lan_url, send_json
 from argus_herald.media import MediaError, clean
@@ -44,8 +45,8 @@ log = logging.getLogger(__name__)
 SOURCE = "mint"
 KEY_PREFIX = "mint:"
 PEER = "mint"
-URL_ENV = "ARGUS_MINT_URL"  # also peer_env(PEER): herald's variable and the suite-wide one are the same name
-TOKEN_ENV = "ARGUS_MINT_POSTER_TOKEN"
+URL_ENV = declared.MINT_URL.name  # peer_env(PEER): herald's variable and the suite-wide one are the same name
+TOKEN_ENV = declared.MINT_POSTER_TOKEN.name
 MAX_IMAGE_BYTES = 20_000_000
 PAGE = 200
 MAX_TEASERS = 5000
@@ -97,7 +98,7 @@ def base_url(env: Mapping[str, str]) -> str:
     `off` (or `none`) in *env* means mint is not configured here, whatever the suite file says.
     Either way the address is held to the same rule: https, or http to this machine or the LAN.
     """
-    base = (env.get(URL_ENV) or "").strip().rstrip("/")
+    base = declared.read(declared.MINT_URL, env).strip().rstrip("/")
     if base.lower() in OFF:
         base = ""
     elif not base:
@@ -344,7 +345,7 @@ def send_reports(store: Store, env: Mapping[str, str], http: Http) -> list[Repor
     due = store.mint_reports_due()
     if not due:
         return []
-    token = (env.get(TOKEN_ENV) or "").strip()
+    token = declared.read(declared.MINT_POSTER_TOKEN, env).strip()
     try:
         base = base_url(env)
         if not token:

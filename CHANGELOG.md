@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Every variable herald reads is declared in `argus_herald.declared`, and `.env.example` is generated from it. No
+  variable is renamed, and an existing `.env` works as before. Every line of the new `.env.example` is commented out,
+  so a `.env` that `argus-herald init` makes from it no longer sets `ARGUS_HERALD_UI_URL`: uncomment it to get the
+  review link in notifications (compose and the systemd units set it themselves). It now also lists
+  `ARGUS_HERALD_CONFIG`, `ARGUS_HERALD_STORE`, `ARGUS_HERALD_HEARTBEAT`, `ARGUS_HERALD_LLM_API_KEY`, the two
+  deny-list paths and `ANTHROPIC_API_KEY`.
 - CI calls argus-ci v1.5.0 and runs the tests in four processes (`test-workers: 4`), so a PR waits less for them.
 - Requires argus-cortex 0.23 (`>=0.23.0,<0.24`, also for the `gpu` extra); CI runs argus-ci v1.4.0. The digest page
   write and mint's image digest use cortex's `fs.write_atomic` and `hashing.sha256_file` instead of local copies.

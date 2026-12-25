@@ -26,6 +26,7 @@ from urllib.parse import quote, urlparse
 from argus_cortex import net
 from argus_cortex.net import UrlRefused, check_url
 
+from argus_herald import declared
 from argus_herald.http import _LAN_SUFFIXES, USER_AGENT, Http, HttpClient, HttpError, send_json
 
 CHECKPOINTS = (timedelta(hours=1), timedelta(hours=24), timedelta(hours=72), timedelta(days=7))
@@ -374,7 +375,7 @@ def collect_posts(metrics, http: Http, now: datetime | None = None, env: Mapping
     """Sample every Bluesky, Mastodon and dev.to post that has reached a checkpoint. Cheap when none have."""
     now = now or datetime.now(UTC)
     report = PostReport()
-    devto_key = ((env or {}).get("DEVTO_API_KEY") or "").strip()
+    devto_key = declared.read(declared.DEVTO_API_KEY, env or {}).strip()
     for name, platforms, fetch in (
         ("bluesky", BSKY_PLATFORMS, bluesky_samples),
         ("mastodon", MASTODON_PLATFORMS, mastodon_samples),
@@ -645,13 +646,16 @@ def _cf_groups(http: Http, token: str, account: str, site: str, first: date, las
     return paths, refs
 
 
+_CF_SETTINGS = (declared.CF_API_TOKEN, declared.CF_ACCOUNT_ID, declared.CF_SITE_TAG)
+
+
 def collect_site(metrics, http: Http, env: Mapping[str, str], today: date | None = None, days: int = 7) -> str:
     """The last `days` days of page views per host and path, and per referrer. Re-fetching a day replaces it."""
     missing = site_configured(env)
     if missing:
         # A blank site tag can answer with no rows, and no rows would replace the stored days.
         raise ValueError(f"Cloudflare site traffic isn't configured: set {', '.join(missing)}")
-    token, account, site = (env.get(k, "").strip() for k in ("CF_API_TOKEN", "CF_ACCOUNT_ID", "CF_SITE_TAG"))
+    token, account, site = (declared.read(s, env).strip() for s in _CF_SETTINGS)
     today = today or datetime.now(UTC).date()
     start = today - timedelta(days=days - 1)
     # Cloudflare answers at most CF_LIMIT groups and says nothing when it stops there, and the stored
@@ -698,7 +702,7 @@ def collect_site(metrics, http: Http, env: Mapping[str, str], today: date | None
 
 def site_configured(env: Mapping[str, str]) -> list[str]:
     """Names of the missing Cloudflare settings (empty when site traffic can be collected)."""
-    return [k for k in ("CF_API_TOKEN", "CF_ACCOUNT_ID", "CF_SITE_TAG") if not env.get(k, "").strip()]
+    return [s.name for s in _CF_SETTINGS if not declared.read(s, env).strip()]
 
 
 def _get(http: Http, url: str) -> dict:
