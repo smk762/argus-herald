@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cut isn't sent in part. A draft that repeats a scrub placeholder such as `[name]` is refused.
 - A GPU lease naming a node by a LAN name is refused unless the name resolves only to this machine or a private
   network (`metadata.google.internal` passed before).
+- Approve and publish are refused while the deny-list holds no terms (an empty file, or only blank lines and
+  comments), as they already were while it was missing. A term in ai-code-auditor's list is enough.
 - A websocket from a foreign Host is closed with code 1008 instead of being sent an HTTP response.
 
 ### Changed
