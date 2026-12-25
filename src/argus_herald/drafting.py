@@ -390,18 +390,20 @@ def repair(text: str, publisher: Publisher, link: str, request: Request) -> tupl
 
 def scrubber(backend: Backend, gate: Gate | None) -> Callable[[str], str]:
     """What private text goes through before *backend* sees it: the gate's scrub for a remote model, nothing
-    for a local one. Facts are scrubbed with it before they are cut to length, so no value is cut in half first."""
-    return gate.scrub if backend.remote and gate is not None else str
+    for a local one. Facts are scrubbed with it before they are cut to length, so no value is cut in half first.
+    Raises DraftingError for a remote model without a gate."""
+    if not backend.remote:
+        return str
+    if gate is None:
+        raise DraftingError("privacy gate unavailable; nothing is sent to a remote model without it")
+    return gate.scrub
 
 
 def draft(backend: Backend, publisher: Publisher, request: Request, link: str, gate: Gate | None) -> str:
     """Generate the post text, checked against the rules. Raises DraftingError to fall back."""
     scrub = scrubber(backend, gate)
-    if backend.remote:
-        if gate is None:
-            raise DraftingError("privacy gate unavailable; nothing is sent to a remote model without it")
-        if scrub(request.opening) != request.opening:  # the post must start with it, so no draft could pass
-            raise DraftingError("the opening line has private text; it is not sent to a remote model")
+    if scrub(request.opening) != request.opening:  # the post must start with it, so no draft could pass
+        raise DraftingError("the opening line has private text; it is not sent to a remote model")
 
     def ask(system: str, prompt: str) -> str:
         """The one way to the model. Private values are scrubbed before they are joined to other text, which
