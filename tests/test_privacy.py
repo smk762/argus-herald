@@ -87,6 +87,16 @@ def test_fails_closed_without_the_denylist(tmp_path, monkeypatch):
         load_gate({})
 
 
+def test_an_empty_deny_list_is_enough_only_with_auditor_terms(private_denylist, tmp_path, monkeypatch):
+    private_denylist.write_text("# nothing here yet\n", encoding="utf-8")
+    with pytest.raises(GateUnavailable, match="deny-list has no terms"):
+        load_gate({})
+    auditor = tmp_path / "auditor.txt"
+    auditor.write_text("other-secret\n", encoding="utf-8")
+    monkeypatch.setenv("AI_AUDIT_OPSEC_DENYLIST", str(auditor))
+    assert load_gate({}).deny_terms == ["other-secret"]
+
+
 def test_merges_the_auditor_list_and_warns_on_loose_permissions(private_denylist, tmp_path, monkeypatch):
     auditor = tmp_path / "auditor.txt"
     auditor.write_text("other-secret # comment\n", encoding="utf-8")

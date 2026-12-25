@@ -11,8 +11,8 @@ regexes from config.
 
 The deny-list is a private file, one term per line. A line starting with ``#`` is a comment, and
 so is whitespace then ``#`` after a term; a term that starts with ``#`` is written ``\\#tag``.
-It lives outside any repository and is never committed. Without it the gate cannot be built, and approve and
-publish are refused (fail closed).
+It lives outside any repository and is never committed. Without it, or while no list
+holds a term, the gate cannot be built, and approve and publish are refused (fail closed).
 """
 
 from __future__ import annotations
@@ -226,6 +226,12 @@ def load_gate(privacy: Mapping[str, object] | None = None, env: Mapping[str, str
         )
     if auditor.is_file() and auditor.resolve() != path.resolve():
         terms.extend(_read_terms(auditor, warnings))
+    if not terms:
+        # A file that was created but never filled in screens for nothing, so it counts as missing.
+        raise GateUnavailable(
+            f"The privacy deny-list has no terms ({path}). Approve and publish stay refused until it "
+            "holds at least one: one private term per line; blank lines and # comments don't count."
+        )
     patterns = privacy.get("patterns") or {}
     allow = privacy.get("allow_addresses") or []
     if not isinstance(patterns, Mapping) or not all(isinstance(v, str) for v in patterns.values()):
