@@ -147,6 +147,20 @@ def test_check_and_accept_and_fail_closed(tmp_path, capsys, monkeypatch):
     assert "deny-list is missing" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("content", ["", " \n\t\n", "# one private term per line\n\n  # none yet\n"])
+def test_approve_is_refused_while_the_deny_list_has_no_terms(tmp_path, capsys, private_denylist, content):
+    """A list that was created but never filled in screens for nothing: it must not count as a working gate."""
+    from argus_herald.store import Store
+
+    base, path = _seeded(tmp_path)
+    private_denylist.write_text(content, encoding="utf-8")
+    assert main([*base, "approve", "1"]) == 2
+    assert "deny-list has no terms" in capsys.readouterr().err
+    store = Store(path)
+    assert store.get(1).status == "pending"
+    store.close()
+
+
 def test_compose_reads_stdin_and_drafts_each_destination(tmp_path, capsys, monkeypatch):
     import io
 
