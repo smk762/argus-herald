@@ -402,13 +402,15 @@ def _headline_facts(row: sqlite3.Row, scrub: Callable[[str], str] = str) -> str:
     return f"Release: {row['project']} {row['version']}\nSummary: {row['summary']}\nRelease notes:\n{notes}"
 
 
-def _assisted(backend, publisher: Publisher, request, link: str, subject: str, gate: Gate | None):
-    """(rendered, drafted_by, note): the model's draft, or None with the reason it fell back."""
-    from argus_herald.drafting import DraftingError, draft
+def _assisted(backend, publisher: Publisher, request_for, link: str, subject: str, gate: Gate | None):
+    """(rendered, drafted_by, note): the model's draft, or None with the reason it fell back.
+    *request_for* builds the request with the scrub its facts must go through (see drafting.scrubber)."""
+    from argus_herald.drafting import DraftingError, draft, scrubber
 
     if backend is None:
         return None, "template", None
     try:
+        request = request_for(scrubber(backend, gate))
         text = draft(backend, publisher, request, link, gate)
     except DraftingError as exc:
         return None, "template", f"Template used: {exc}"
@@ -417,14 +419,15 @@ def _assisted(backend, publisher: Publisher, request, link: str, subject: str, g
 
 
 def _digest_draft(store, window, mine, publisher, link, subject, backend, gate):
-    from argus_herald.drafting import Request, scrubber
+    from argus_herald.drafting import Request
 
     picks = notable(store, mine)
-    scrub = scrubber(backend, gate) if backend else str
     opening = social_text(window, mine, picks, 0)
-    rendered, drafted_by, note = _assisted(
-        backend, publisher, Request("digest", _digest_facts(store, window, mine, scrub), opening), link, subject, gate
-    )
+
+    def request_for(scrub: Callable[[str], str]) -> Request:
+        return Request("digest", _digest_facts(store, window, mine, scrub), opening)
+
+    rendered, drafted_by, note = _assisted(backend, publisher, request_for, link, subject, gate)
     if rendered is None:
         rendered = render_for(publisher, lambda n: social_text(window, mine, picks, n), link, subject)
     rendered, reply = publisher.shape(rendered, link)
@@ -514,13 +517,14 @@ def _withdraw(store: Store, drafts, force: bool) -> None:
 
 
 def _headline_draft(row, publisher, backend, gate):
-    from argus_herald.drafting import Request, scrubber
+    from argus_herald.drafting import Request
 
-    scrub = scrubber(backend, gate) if backend else str
     subject = f"{row['project']} {row['version']}"
-    rendered, drafted_by, note = _assisted(
-        backend, publisher, Request("headline", _headline_facts(row, scrub)), row["url"], subject, gate
-    )
+
+    def request_for(scrub: Callable[[str], str]) -> Request:
+        return Request("headline", _headline_facts(row, scrub))
+
+    rendered, drafted_by, note = _assisted(backend, publisher, request_for, row["url"], subject, gate)
     if rendered is None:
         release = Release(
             project=row["project"],

@@ -17,6 +17,7 @@ from argus_herald.drafting import (
     configured_backend,
     draft,
     problems,
+    scrubber,
 )
 from argus_herald.platforms import PatreonPublisher, TwitterPublisher
 from argus_herald.privacy import Gate
@@ -97,6 +98,24 @@ def test_remote_backend_gets_scrubbed_facts_and_needs_a_gate(gate):
     with pytest.raises(DraftingError, match="privacy gate unavailable"):
         draft(backend, x(), Request("headline", facts), "", None)
     assert backend.seen is None  # nothing reached the remote backend
+
+
+def test_a_remote_backend_without_a_gate_has_no_scrubber_and_falls_back_to_the_template(tmp_path):
+    class Remote(Backend):
+        name, remote = "remote", True
+
+        def generate(self, system, prompt):
+            raise AssertionError("nothing may be sent without a gate")
+
+    settings, store, digest_id = _digest(tmp_path)
+    ids, _ = build_digest(store, settings, [x()], digest_id, None, Remote("m"))
+    made = store.get(ids[0])
+    store.close()
+    assert made.drafted_by == "template" and "privacy gate unavailable" in made.note
+    with pytest.raises(DraftingError, match="privacy gate unavailable"):
+        scrubber(Remote("m"), None)
+    local = OpenAICompatible(Chat(), "http://localhost/v1", "m")
+    assert scrubber(local, None)("as it is") == "as it is"
 
 
 def test_a_remote_backend_gets_no_private_text_in_any_part_of_a_call(tmp_path, gate):
