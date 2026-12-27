@@ -252,11 +252,15 @@ def describe(hits: list[Hit]) -> str:
 
 
 def segments(text: str, hits: list[Hit]) -> list[tuple[str, Hit | None]]:
-    """Split text into plain and hit pieces for highlighting. Overlapping hits keep the first."""
+    """Split text into plain and hit pieces for highlighting. Overlapping spans keep the first hit; any tail is still marked."""
     out: list[tuple[str, Hit | None]] = []
     pos = 0
     for hit in sorted(hits, key=lambda h: (h.start, -h.end)):
+        if hit.end <= pos:
+            continue
         if hit.start < pos:
+            out.append((text[pos : hit.end], hit))
+            pos = hit.end
             continue
         if hit.start > pos:
             out.append((text[pos : hit.start], None))
