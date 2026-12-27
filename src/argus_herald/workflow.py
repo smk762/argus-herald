@@ -836,8 +836,12 @@ def publish_draft(
             "if it is out, reject this draft; if it isn't, publish again with retry_unknown "
             '(argus-herald publish --retry-unknown, or tick "It isn\'t out" in the review UI).'
         )
-    sources = (PUBLISHING,) if draft.status == PUBLISHING else (APPROVED, FAILED)
-    locked = store.transition(draft.id, sources, PUBLISHING, expect=_claim_check(draft), error=None)
+    # Claim only the row that was checked: if another run tried and failed since this snapshot was
+    # read (for instance while publish_due works through its list), the draft's error may now say
+    # the post could be out, and claiming FAILED from an APPROVED snapshot would post it twice.
+    locked = store.transition(
+        draft.id, (draft.status,), PUBLISHING, expect={"updated_at": draft.updated_at}, error=None
+    )
     if locked is None:
         raise ReviewError(f"Draft {draft.id} changed before it could be published")
     # Only the run holding the claim records the result.

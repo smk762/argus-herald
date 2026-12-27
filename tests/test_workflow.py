@@ -619,6 +619,49 @@ def test_a_failed_publish_says_when_the_post_may_be_out_anyway(tmp_path, status,
     store.close()
 
 
+def test_a_stale_approved_snapshot_does_not_claim_a_draft_that_failed_meanwhile(tmp_path):
+    """publish_due loads all due drafts up front; if another run times out on one before this run
+    reaches it, the old APPROVED snapshot must not bypass outcome_unknown and post it again."""
+    from argus_herald.http import HttpError
+    from argus_herald.models import FAILED, PublishResult
+    from argus_herald.schedule import iso, publish_due
+
+    store = Store(tmp_path / "state.sqlite")
+    now = datetime(2026, 11, 23, 9, 0, tzinfo=UTC)
+    due = iso(now - timedelta(minutes=5))
+    first_id, _ = store.add_draft(project="p", version="1", platform="discord", title="", body="first", link="l")
+    second_id, _ = store.add_draft(project="p", version="1", platform="twitter", title="", body="second", link="l")
+    for did in (first_id, second_id):
+        store.transition(did, (PENDING,), APPROVED)
+        store.set_publish_at(did, due)
+    gate = load_gate({})
+    attempts = []
+
+    class FlakyX(TwitterPublisher):
+        def publish(self, locked, env, http):
+            attempts.append(locked.id)
+            if len(attempts) == 1:
+                raise HttpError("POST", "https://api.x.com/2/tweets", 0)  # timed out: post may be out
+            return PublishResult(external_id="https://x.com/dragonhound3/status/99", detail="posted")
+
+    x_pub = FlakyX("api")
+
+    class OverlappingFirst(DiscordPublisher):
+        def publish(self, locked, env, http):
+            # Another process tries to publish second_id and times out while publish_due holds its snapshot.
+            with pytest.raises(HttpError):
+                publish_draft(store, x_pub, store.get(second_id), {}, http, gate=gate)
+            return PublishResult(external_id="https://discord.example/1", detail="posted")
+
+    pubs = {"discord": OverlappingFirst(), "twitter": x_pub}
+    results = publish_due(store, pubs, {}, {}, None, gate, now)
+    assert attempts == [second_id]  # not sent a second time without retry_unknown
+    assert [(r.draft.id, r.kind) for r in results] == [(first_id, "published"), (second_id, "failed")]
+    after = store.get(second_id)
+    assert after.status == FAILED and "may have gone out" in (after.error or "")
+    store.close()
+
+
 def test_the_mint_report_bookkeeping_never_fails_the_publish_it_follows(tmp_path, monkeypatch):
     import sqlite3
 
