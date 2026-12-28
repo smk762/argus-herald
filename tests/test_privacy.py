@@ -114,6 +114,20 @@ def test_segments_mark_hits_and_skip_overlaps(gate):
     assert segments(text, hits) == [("a ", None), ("bob@corp.test", hits[0]), (" b", None)]
 
 
+def test_segments_mark_tail_of_partially_overlapping_hits(private_denylist):
+    private_denylist.write_text("alpha bravo\nbravo charlie-delta\n", encoding="utf-8")
+    gate = load_gate({"patterns": {"ticket": r"delta TICKET-\d+"}})
+    text = "start alpha bravo charlie-delta TICKET-42 end"
+    hits = gate.scan(text)
+    assert segments(text, hits) == [
+        ("start ", None),
+        ("alpha bravo", hits[0]),
+        (" charlie-delta", hits[1]),
+        (" TICKET-42", hits[2]),
+        (" end", None),
+    ]
+
+
 def _store_with(tmp_path, body):
     store = Store(tmp_path / "state.sqlite")
     draft_id, _ = store.add_draft(
