@@ -17,6 +17,7 @@ from argus_herald.workflow import (
     BASELINE_KEY,
     ReviewError,
     approve,
+    attach_media,
     confirm,
     desktop_notice,
     poll,
@@ -711,4 +712,84 @@ def test_a_digest_that_fails_to_build_is_retried_on_the_next_poll(tmp_path, monk
     events = close_digests(cfg, store, [TwitterPublisher()], now=now)
     assert [e.kind for e in events] == ["digest"]
     assert [d.kind for d in store.list_drafts()] == ["digest"]
+    store.close()
+
+
+def _png(tmp_path):
+    from PIL import Image
+
+    path = tmp_path / "shot.png"
+    Image.new("RGB", (8, 8), (0, 90, 0)).save(path)
+    return path
+
+
+def _approved_draft(store, *, platform="twitter", version="0.1.0"):
+    draft_id, created = store.add_draft(
+        project="argus-atlas", version=version, platform=platform, title="", body="b", link="l"
+    )
+    assert created
+    assert store.transition(draft_id, (PENDING,), APPROVED) is not None
+    assert store.set_publish_at(draft_id, "2099-01-01T00:00:00+00:00")
+    return draft_id
+
+
+def test_a_publisher_cannot_read_unreviewed_media_on_an_approved_draft(tmp_path):
+    """Attaching media must not commit the new row while the draft is still approved.
+
+    A publisher polls approved drafts on its own connection. Without one transaction around
+    the insert and the approval drop, that connection sees the new file on a draft it may publish.
+    """
+    import sqlite3
+
+    class PublishingReader(Store):
+        def add_media(self, draft_id, **kwargs):
+            media_id = super().add_media(draft_id, **kwargs)
+            other = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+            try:
+                row = other.execute("SELECT status FROM drafts WHERE id = ?", (draft_id,)).fetchone()
+                visible = other.execute("SELECT 1 FROM draft_media WHERE id = ?", (media_id,)).fetchone()
+            finally:
+                other.close()
+            assert not (visible is not None and row[0] == APPROVED)
+            return media_id
+
+    store = PublishingReader(tmp_path / "herald.sqlite")
+    approved = _approved_draft(store)
+    pending, _ = store.add_draft(
+        project="argus-atlas", version="0.1.0", platform="patreon", title="", body="b", link="l"
+    )
+    ids = attach_media(store, tmp_path / "media", approved, _png(tmp_path), "A green square", all_drafts=True)
+    assert len(ids) == 2
+    assert store.get(approved).status == PENDING
+    assert store.get(approved).publish_at is None  # back to review: its slot is released with the approval
+    assert store.get(pending).status == PENDING
+    assert [item["alt"] for item in store.media(approved)] == ["A green square"]
+    assert [item["alt"] for item in store.media(pending)] == ["A green square"]
+    # A failed draft may be published again, but attaching does not approve it.
+    failed, _ = store.add_draft(
+        project="argus-atlas", version="0.2.0", platform="twitter", title="", body="b", link="l"
+    )
+    assert store.transition(failed, (PENDING,), "failed") is not None
+    attach_media(store, tmp_path / "media", failed, _png(tmp_path), "Still failing")
+    assert store.get(failed).status == "failed"
+    assert len(store.media(failed)) == 1
+    store.close()
+
+
+def test_a_crash_while_attaching_does_not_leave_unreviewed_media_approved(tmp_path):
+    """If the process dies after the media row is written, the draft must not stay approved with it."""
+
+    class DyingStore(Store):
+        def add_media(self, draft_id, **kwargs):
+            super().add_media(draft_id, **kwargs)
+            raise RuntimeError("process died after the media row was written")
+
+    store = DyingStore(tmp_path / "herald.sqlite")
+    draft_id = _approved_draft(store)
+    with pytest.raises(RuntimeError, match="process died after the media row"):
+        attach_media(store, tmp_path / "media", draft_id, _png(tmp_path), "A green square")
+    draft = store.get(draft_id)
+    assert draft.status == APPROVED
+    assert draft.publish_at == "2099-01-01T00:00:00+00:00"
+    assert store.media(draft_id) == []
     store.close()
