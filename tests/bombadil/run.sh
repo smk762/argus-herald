@@ -33,7 +33,7 @@ run() {
   local ready
   ready="$(mktemp)"
   rm -f "$ready"
-  "$python" serve.py --ready-file "$ready" "${SERVE_ARGS[@]}" >"$here/out/$name.server.log" 2>&1 &
+  "$python" serve.py --ready-file "$ready" "${SERVE_ARGS[@]+"${SERVE_ARGS[@]}"}" >"$here/out/$name.server.log" 2>&1 &
   server=$!
   for _ in $(seq 1 100); do [[ -s "$ready" ]] && break; sleep 0.1; done
   [[ -s "$ready" ]] || { echo "serve.py did not start; see out/$name.server.log" >&2; exit 2; }
