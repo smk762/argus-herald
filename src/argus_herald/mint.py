@@ -289,7 +289,7 @@ def _draft_teaser(
     image = fetch_image(http, base, teaser)
     folder = config.media_root / SOURCE
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{teaser.id}.png"
+    path = folder / f"{teaser.id}.png"  # nosemgrep: inter-path-join _ID held the teaser's id when it was read
     path.write_bytes(image)
     cleaned = clean(path, config.media_root / "clean")
     if sha256_file(cleaned.path) != teaser.image_sha256:

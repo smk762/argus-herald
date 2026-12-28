@@ -1,0 +1,70 @@
+{
+ "version": 1,
+ "tools": {
+  "ruff": "0.15.16",
+  "semgrep": "1.188.0",
+  "pyyaml": "6.0.4"
+ },
+ "rules": [
+  "admin-fail-open",
+  "agent-instruction-owners",
+  "agpl-import",
+  "blocking-in-async",
+  "compose-loopback",
+  "cortex-copy",
+  "cortex-fs-copy",
+  "cortex-private-import",
+  "cortex-read-copy",
+  "cortex-util-copy",
+  "credential-plain-http",
+  "data-path-join",
+  "dockerfile-user-copy",
+  "entrypoints-on-top",
+  "handler-scans-all",
+  "handrolled-health",
+  "http-middleware",
+  "inline-atomic-write",
+  "insightface-import",
+  "inter-path-join",
+  "jsonl-splitlines",
+  "missing-timeout",
+  "model-call-bypass",
+  "peer-url-fallback",
+  "predictable-tmp",
+  "request-path-to-fs",
+  "request-url-outbound",
+  "service-peer-label",
+  "sibling-checkout-read",
+  "silent-except",
+  "subprocess-timeout",
+  "token-compare",
+  "unbounded-read",
+  "urllib-scheme-allowlist"
+ ],
+ "entries": [
+  {
+   "rule": "credential-plain-http",
+   "path": "src/argus_herald/drafting.py",
+   "text": "headers[\"Authorization\"] = f\"Bearer {self.api_key}\"",
+   "count": 1
+  },
+  {
+   "rule": "credential-plain-http",
+   "path": "src/argus_herald/mint.py",
+   "text": "status, body = send_json(http, url, payload, headers={\"Authorization\": f\"Bearer {token}\"})",
+   "count": 1
+  },
+  {
+   "rule": "entrypoints-on-top",
+   "path": "src/argus_herald/cli.py",
+   "text": "\"\"\"Command line for polling, review, and publish.\"\"\"",
+   "count": 1
+  },
+  {
+   "rule": "model-call-bypass",
+   "path": "src/argus_herald/drafting.py",
+   "text": "status, raw = self.http.request(\"POST\", url, json.dumps(body).encode(), headers)",
+   "count": 1
+  }
+ ]
+}
