@@ -349,3 +349,71 @@ def test_a_due_draft_the_gate_refuses_is_reported_once(tmp_path, private_denylis
     assert [(r.kind, r.repeat) for r in results] == [("failed", False), ("failed", True)]
     assert store.get(draft_id).status == "approved"
     store.close()
+
+
+@pytest.mark.parametrize("moved_to", [None, iso(NOW + timedelta(days=1))], ids=["unscheduled", "postponed"])
+@pytest.mark.parametrize("moved_during", ["an earlier publish", "its own checks", "an earlier publish, slot missed"])
+def test_a_due_draft_moved_during_the_pass_is_left_alone(tmp_path, gate, monkeypatch, moved_to, moved_during):
+    """Unscheduling or postponing a due draft holds up to the moment it is claimed: it isn't posted, its new
+    time isn't cleared as missed, and nothing is reported about it."""
+    path = tmp_path / "s.sqlite"
+    store = Store(path)
+    first = _due(store, minutes=120)
+    second, _ = store.add_draft(project="p", version="1", platform="discord", title="", body="later", link="l")
+    store.transition(second, ("pending",), "approved")
+    store.set_publish_at(second, iso(NOW - timedelta(minutes=90)))
+    sent = []
+
+    def move():  # a person, in the UI or the CLI: another connection
+        other = Store(path)
+        assert other.set_publish_at(second, moved_to)
+        other.close()
+
+    class Slow(TwitterPublisher):
+        def publish(self, draft, env, http):
+            if moved_during != "its own checks":
+                move()
+            sent.append(draft.id)
+            return PublishResult(external_id="1", detail="Posted")
+
+    class Posts(DiscordPublisher):
+        def publish(self, draft, env, http):
+            sent.append(draft.id)
+            return PublishResult(external_id="2", detail="Posted")
+
+    if moved_during == "its own checks":
+
+        def checks(store, publisher, draft):
+            if draft.id == second:
+                move()
+            return []
+
+        monkeypatch.setattr("argus_herald.workflow.media_problems", checks)
+    grace = 1 if moved_during.endswith("missed") else 6
+    schedules = {"discord": Schedule(slots=((1, 8, 0),), grace_hours=grace)}
+    results = publish_due(store, {"twitter": Slow("api"), "discord": Posts()}, schedules, {}, None, gate, NOW)
+    assert sent == [first] and [r.draft.id for r in results] == [first]
+    draft = store.get(second)
+    assert (draft.status, draft.publish_at, draft.error) == ("approved", moved_to, None)
+    store.close()
+
+
+def test_a_due_draft_that_failed_elsewhere_during_the_checks_is_not_sent_again(tmp_path, gate, monkeypatch):
+    """A person's own Publish can fail with the post maybe out while the pass is checking the same draft."""
+    store = Store(tmp_path / "s.sqlite")
+    draft_id = _due(store)
+    sent = []
+
+    class Posts(TwitterPublisher):
+        def publish(self, draft, env, http):
+            sent.append(draft.id)
+            return PublishResult(external_id="1", detail="Posted")
+
+    def checks(store, publisher, draft):
+        store.transition(draft_id, ("approved",), "failed", error="timed out: the post may have gone out anyway")
+        return []
+
+    monkeypatch.setattr("argus_herald.workflow.media_problems", checks)
+    assert publish_due(store, {"twitter": Posts("api")}, {}, {}, None, gate, NOW) == []
+    assert sent == [] and store.get(draft_id).status == "failed"
+    store.close()

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Unscheduling or postponing a due draft while the watcher is still sending the ones before it now holds: the
+  draft is no longer posted anyway, or its new time cleared as missed.
+
 ## [0.7.0] - 2026-12-27
 
 ### Security
