@@ -414,6 +414,7 @@ def test_a_due_draft_that_failed_elsewhere_during_the_checks_is_not_sent_again(t
         return []
 
     monkeypatch.setattr("argus_herald.workflow.media_problems", checks)
-    assert publish_due(store, {"twitter": Posts("api")}, {}, {}, None, gate, NOW) == []
+    results = publish_due(store, {"twitter": Posts("api")}, {}, {}, None, gate, NOW)
+    assert [(r.draft.id, r.kind) for r in results] == [(draft_id, "failed")]  # reported, as a person must look
     assert sent == [] and store.get(draft_id).status == "failed"
     store.close()

@@ -61,10 +61,19 @@ def test_segments_join_back_into_the_text(text: str, data: st.DataObject) -> Non
         hits = data.draw(st.permutations(hits))[: data.draw(st.integers(0, len(hits)))]
     pieces = segments(text, list(hits))
     assert "".join(piece for piece, _hit in pieces) == text
+    covered = [False] * len(text)
+    for h in hits:
+        covered[h.start : h.end] = [True] * (h.end - h.start)
+    cursor = 0
     for piece, hit in pieces:
         assert piece  # no empty pieces to render
+        span = covered[cursor : cursor + len(piece)]
         if hit is not None:
-            assert piece == hit.match and hit in hits
+            assert hit in hits and hit.match.endswith(piece)
+            assert all(span)
+        else:
+            assert not any(span)
+        cursor += len(piece)
 
 
 # ── a private value is reported wherever it sits ────────────────────────────

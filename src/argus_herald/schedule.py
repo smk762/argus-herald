@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from argus_herald.config import Schedule
-from argus_herald.models import APPROVED, Draft
+from argus_herald.models import APPROVED, FAILED, Draft
 from argus_herald.store import Store
 
 log = logging.getLogger(__name__)
@@ -113,6 +113,7 @@ def publish_due(
     for listed in store.due(iso(now + timedelta(seconds=59))):
         draft = _unmoved(store, listed)
         if draft is None:
+            results.extend(_failed_meanwhile(store, listed))
             continue
         schedule = schedules.get(draft.platform)
         grace = timedelta(hours=schedule.grace_hours if schedule else 6)
@@ -138,6 +139,8 @@ def publish_due(
         except ReviewError as exc:  # refused before anything was sent (the gate, its media): still approved
             if _unmoved(store, draft):
                 results.append(_still_due(store, draft, str(exc)))
+            else:
+                results.extend(_failed_meanwhile(store, draft))
             continue
         except (OSError, ValueError, HttpError) as exc:
             results.append(DueResult("failed", draft, str(exc)))
@@ -156,6 +159,15 @@ def _unmoved(store: Store, draft: Draft) -> Draft | None:
     if current is None or current.status != APPROVED or current.publish_at != draft.publish_at:
         return None
     return current
+
+
+def _failed_meanwhile(store: Store, draft: Draft) -> list[DueResult]:
+    """A due draft that another run tried and failed to publish during this pass is reported, not sent again:
+    its post may be out. One a person moved is not reported."""
+    current = store.get(draft.id)
+    if current is None or current.status != FAILED:
+        return []
+    return [DueResult("failed", current, current.error or "failed in another run")]
 
 
 def _slot(when: datetime) -> str:

@@ -118,21 +118,32 @@ def attach_media(
     if all_drafts:
         targets = [d for d in store.list_drafts(post_key=draft.post_key) if d.status in (PENDING, APPROVED, FAILED)]
     ids = []
-    for target in targets:
-        ids.append(
-            store.add_media(
-                target.id,
-                kind=cleaned.kind,
-                path=str(cleaned.path),
-                name=name or source.name,
-                alt=alt.strip(),
-                size=cleaned.bytes,
-                removed=cleaned.removed,
-                clip_id=clip_id,
+    # The media row and the approval drop are one write-locked step, and approval is dropped
+    # first. A publisher on its own connection then sees either the old approved draft (no new
+    # file) or the draft back in review with the file — never an approved draft that already
+    # holds unreviewed media. A crash between the two rolls both back, so the draft is not
+    # left approved with media nobody reviewed. The lock is taken first so the status this
+    # reads is still the status it writes.
+    with store.transaction(immediate=True):
+        for target in targets:
+            current = store.get(target.id)
+            if current is None or current.status not in (PENDING, APPROVED, FAILED):
+                state = current.status if current is not None else "gone"
+                raise ReviewError(f"Draft {target.id} is {state}; media can't change now")
+            if current.status == APPROVED and store.transition(current.id, (APPROVED,), PENDING) is None:
+                raise ReviewError(f"Draft {current.id} changed while attaching media; nothing was attached")
+            ids.append(
+                store.add_media(
+                    current.id,
+                    kind=cleaned.kind,
+                    path=str(cleaned.path),
+                    name=name or source.name,
+                    alt=alt.strip(),
+                    size=cleaned.bytes,
+                    removed=cleaned.removed,
+                    clip_id=clip_id,
+                )
             )
-        )
-        if target.status == APPROVED:  # new media needs a fresh look
-            store.transition(target.id, (APPROVED,), PENDING)
     return ids
 
 
@@ -839,10 +850,12 @@ def publish_draft(
             "if it is out, reject this draft; if it isn't, publish again with retry_unknown "
             '(argus-herald publish --retry-unknown, or tick "It isn\'t out" in the review UI).'
         )
-    sources = (PUBLISHING,) if draft.status == PUBLISHING else (APPROVED, FAILED)
-    expect = _claim_check(draft)
+    # Claim only the row that was checked: if another run tried and failed since this snapshot was
+    # read (for instance while publish_due works through its list), the draft's error may now say
+    # the post could be out, and claiming FAILED from an APPROVED snapshot would post it twice.
+    sources, expect = (draft.status,), {"updated_at": draft.updated_at}
     if due_at is not None:
-        sources, expect = (APPROVED,), {"publish_at": due_at}  # one that failed meanwhile waits for a person
+        sources, expect = (APPROVED,), {**expect, "publish_at": due_at}
     locked = store.transition(draft.id, sources, PUBLISHING, expect=expect, error=None)
     if locked is None:
         raise ReviewError(f"Draft {draft.id} changed before it could be published")

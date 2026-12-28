@@ -347,6 +347,20 @@ def test_privacy_hit_is_marked_and_blocks_approve_until_accepted(tmp_path):
     assert "Approved twitter" in approved.text
 
 
+def test_partially_overlapping_privacy_hits_highlight_their_tails(tmp_path, private_denylist):
+    private_denylist.write_text("alpha bravo\nbravo charlie\n", encoding="utf-8")
+    app, config = _app(tmp_path)
+    store = Store(config.store_path)
+    store.update_text(1, "", "start alpha bravo charlie end", ("pending",))
+    store.close()
+    client = TestClient(app)
+    page = client.get("/drafts/1")
+    assert (
+        '<pre class="marked">start <mark title="deny-listed term">alpha bravo</mark>'
+        '<mark title="deny-listed term"> charlie</mark> end</pre>'
+    ) in page.text
+
+
 def test_missing_denylist_disables_approve_and_publish(tmp_path):
     app, config = _app(tmp_path)
     import os
