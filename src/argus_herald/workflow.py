@@ -742,9 +742,24 @@ def approve(
     if problems:
         raise ReviewError("; ".join(problems))
     enforce_gate(store, gate, draft)
-    updated = store.transition(draft_id, (PENDING,), APPROVED, note=note, error=None)
+    updated = store.transition(
+        draft_id,
+        (PENDING,),
+        APPROVED,
+        expect={
+            "title": draft.title,
+            "body": draft.body,
+            "reply": draft.reply,
+            "updated_at": draft.updated_at,
+        },
+        note=note,
+        error=None,
+    )
     if updated is None:
-        raise ReviewError(f"Draft {draft_id} is {draft.status} and cannot be approved")
+        current = store.get(draft_id) or draft
+        if current.status == PENDING:
+            raise ReviewError(f"Draft {draft_id} changed while being approved; review the updated text first")
+        raise ReviewError(f"Draft {draft_id} is {current.status} and cannot be approved")
     if schedule and publisher.schedule is not None:
         from argus_herald.schedule import choose, iso
 

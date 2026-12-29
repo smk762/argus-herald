@@ -836,3 +836,30 @@ def test_a_crash_while_attaching_does_not_leave_unreviewed_media_approved(tmp_pa
     assert draft.publish_at == "2099-01-01T00:00:00+00:00"
     assert store.media(draft_id) == []
     store.close()
+
+
+def test_approve_refuses_when_draft_is_edited_before_transition(tmp_path, gate):
+    store = Store(tmp_path / "state.sqlite")
+    draft_id, _ = store.add_draft(
+        project="argus-atlas",
+        version="0.2.0",
+        platform="twitter",
+        title="",
+        body="Safe text",
+        link="https://pypi.org/project/argus-atlas/0.2.0/",
+    )
+    real_transition = store.transition
+
+    def edit_before_transition(*args, **kwargs):
+        store.transition = real_transition
+        store.update_text(draft_id, "", "Edited unseen text", (PENDING,))
+        return real_transition(*args, **kwargs)
+
+    store.transition = edit_before_transition
+    with pytest.raises(ReviewError, match="changed while being approved"):
+        approve(store, TwitterPublisher(), draft_id, None, gate=gate)
+    current = store.get(draft_id)
+    assert current.status == PENDING
+    assert current.body == "Edited unseen text"
+    store.close()
+
