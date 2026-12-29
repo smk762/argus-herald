@@ -411,6 +411,7 @@ def _assisted(backend, publisher: Publisher, request_for, link: str, subject: st
         return None, "template", None
     try:
         request = request_for(scrubber(backend, gate))
+        backend = backend.for_task(request.task)
         text = draft(backend, publisher, request, link, gate)
     except DraftingError as exc:
         return None, "template", f"Template used: {exc}"

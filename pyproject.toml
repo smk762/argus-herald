@@ -33,7 +33,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "argus-cortex>=0.23.0,<0.24",  # hashing, timestamps, and peers (mint.py: ARGUS_MINT_URL from the suite file)
+    "argus-cortex>=0.24.0,<0.25",  # hashing, timestamps (parse_iso), fs, gpu, net, peers, settings
     "Pillow>=10.0.1",  # CVE-2023-4863 (bundled libwebp heap overflow) fixed in 10.0.1; media.py decodes WebP
     "PyYAML>=6",
     "httpx>=0.27",  # argus_cortex.net.fetch: requests pinned to a checked address (engagement.py)
@@ -48,7 +48,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-xdist>=3.6", "httpx>=0.27", "ruff==0.15.16", "hypothesis>=6.100", "oauthlib>=3.2"]
 claude = ["anthropic>=2.8"]
-gpu = ["argus-cortex[remote]>=0.23.0,<0.24"]  # ARGUS_GPU_COORDINATOR=broker: leases from argus-iris over HTTP
+gpu = ["argus-cortex[remote]>=0.24.0,<0.25"]  # ARGUS_GPU_COORDINATOR=broker: leases from argus-iris over HTTP
 
 [project.scripts]
 argus-herald = "argus_herald.cli:main"

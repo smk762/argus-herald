@@ -19,6 +19,8 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from statistics import median
 
+from argus_cortex.timestamps import parse_iso
+
 WINDOW_DAYS = 3  # the day of the post and the two after: 0-72h
 BASELINE_DAYS = 14
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -131,8 +133,10 @@ def _tables(conn) -> set[str]:
 
 
 def _parse(value: str) -> datetime:
-    stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
+    stamp = parse_iso(value)
+    if stamp is None:
+        raise ValueError(value)
+    return stamp
 
 
 @dataclass
