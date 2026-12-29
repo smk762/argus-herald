@@ -9,11 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Unscheduling or postponing a due draft while the watcher is still sending the ones before it now holds: the
+  draft is no longer posted anyway, or its new time cleared as missed.
 - `drafting.models` picks the model for that task. A headline can use a different model from a digest;
   `ARGUS_HERALD_LLM_MODEL` is still the default when a task has no model of its own.
 
 ### Changed
 
+- `gh_stars` in `metrics.sqlite` keeps only when each star was given. It used to keep an unsalted hash of the
+  stargazer's login, which anyone could match to a name. The first open rebuilds the table without it and keeps every
+  star. Someone who unstars and stars again now counts as two stars given.
 - Requires argus-cortex 0.24 (`>=0.24.0,<0.25`). Timestamps read back from the store go through
   `parse_iso`. Media files are hashed with `sha256_file` instead of being read whole.
 
