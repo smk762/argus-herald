@@ -1,4 +1,7 @@
+import csv
+import io
 import json
+import re
 from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
@@ -296,6 +299,29 @@ def test_dashboard_routes(tmp_path):
     guarded = TestClient(locked, follow_redirects=False)
     assert guarded.get("/dashboard").headers["location"] == "/login"
     assert guarded.get("/dashboard/broadcasts.csv").headers["location"] == "/login"
+
+
+@pytest.mark.parametrize(("later", "cell", "field"), [(4, "+0", "0"), (6, "+2", "2"), (None, "–", "")])
+def test_a_measured_zero_referrer_change_is_not_shown_as_missing(tmp_path, later, cell, field):
+    app, _ = _app(tmp_path)
+    m = Metrics(tmp_path / "metrics.sqlite")
+    today = datetime.now(UTC).date()
+    _broadcast(m, "twitter", _at(today - timedelta(days=10)), "https://x.com/a/status/1", "a")
+    snapshots = {today - timedelta(days=11): 4} | ({} if later is None else {today: later})
+    m.upsert(
+        "gh_referrers",
+        [
+            {"repo": "argus-atlas", "snapshot_date": day.isoformat(), "referrer": "t.co", "count": n, "uniques": n}
+            for day, n in snapshots.items()
+        ],
+    )
+    client = TestClient(app)
+    table = client.get("/dashboard?days=30").text.split('id="platforms-h"')[1].split("</table>")[0]
+    row = table.split("<tbody>")[1]
+    referrers = row.split("</td>")[4]
+    assert re.sub("<[^>]+>", "", referrers) == cell
+    (line,) = csv.DictReader(io.StringIO(client.get("/dashboard/platforms.csv?days=30").text))
+    assert line["referrer_uniques"] == field
 
 
 def _event(m, url, detail, at="2026-12-10T12:00:00+00:00"):

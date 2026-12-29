@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   draft is no longer posted anyway, or its new time cleared as missed.
 - `drafting.models` picks the model for that task. A headline can use a different model from a digest;
   `ARGUS_HERALD_LLM_MODEL` is still the default when a task has no model of its own.
+- A post report argus-mint keeps answering with an unexpected status (a 400 or 500, say) no longer holds up the
+  reports queued after it. It stays queued and is tried again on the next poll.
+- "Platforms by week" on the dashboard shows a referrer change of zero as `+0`. A week with no measurement shows
+  a dash, and an empty field in the CSV, which used to say 0.
 
 ### Changed
 
@@ -79,6 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   engagement run that raises (or can't open `metrics.sqlite`) is retried after 10 minutes, not on every watcher pass.
 - Cloudflare site traffic for a week that reaches the query's 5000-row limit is fetched a day at a time;
   a single day still at the limit is named in the summary as undercounted.
+
+**Upgrading:** `pip install -U argus-herald`, which also needs argus-cortex 0.23 (`>=0.23.0,<0.24`). If your
+deny-list is empty or holds only blank lines and comments, add at least one term: approve and publish are refused
+until it has one. An existing `.env` keeps working. If you make a new one with `argus-herald init`, uncomment
+`ARGUS_HERALD_UI_URL` in it to keep the review link in notifications.
 
 ## [0.6.0] - 2026-12-18
 
