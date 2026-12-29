@@ -570,6 +570,18 @@ def test_devto_views_need_the_key_and_are_read_once_per_run(tmp_path):
     assert all("api-key" not in h for url, h in http.calls if "/me/" not in url)  # the key only goes where needed
 
 
+def test_collect_posts_reads_devto_key_from_process_env_when_env_is_none(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVTO_API_KEY", "env-key")
+    metrics = _metrics(tmp_path)
+    _broadcast(metrics, "devto", DEVTO_POST)
+    http = DevTo()
+    report = collect_posts(metrics, http, T0 + timedelta(hours=2))
+    assert report.errors == []
+    assert [tuple(r) for r in _metric_rows(metrics)] == [("devto", 17, 4, 412)]
+    me = [h for url, h in http.calls if "/me/" in url]
+    assert len(me) == 1 and me[0]["api-key"] == "env-key"
+
+
 def test_a_refused_devto_key_costs_the_views_only(tmp_path):
     metrics = _metrics(tmp_path)
     _broadcast(metrics, "devto", DEVTO_POST)
