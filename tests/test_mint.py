@@ -61,6 +61,7 @@ class MintHttp:
         self.posted = []
         self.down = False
         self.answer = 201
+        self.failing = {}  # platform -> the status its report always gets
         self.requests = []
 
     def request(self, method, url, body=None, headers=None):
@@ -77,6 +78,8 @@ class MintHttp:
         if method == "GET" and path in self.images:
             return 200, self.images[path]
         if method == "POST" and path.endswith("/posted"):
+            if json.loads(body)["where"] in self.failing:
+                return self.failing[json.loads(body)["where"]], b"{}"
             if self.answer in (200, 201):
                 self.posted.append((path, json.loads(body), headers["Authorization"]))
                 return self.answer, b"{}"
@@ -277,6 +280,25 @@ def test_a_refused_report_is_shown_once_and_not_retried(tmp_path, gate):
     sent = len(http.requests)
     assert poll(cfg, store, http, PUBS, env=ENV) == []
     assert [m for m, _ in http.requests[sent:]] == ["GET"]
+
+
+@pytest.mark.parametrize("status", [400, 403, 413, 500])
+def test_a_report_mint_keeps_failing_on_does_not_hold_up_the_later_ones(tmp_path, gate, status):
+    cfg, store, http, _ = _ready(tmp_path)
+    poll(cfg, store, http, PUBS, env=ENV)
+    first, second = sorted((_handed_off(store, gate), _handed_off(store, gate, "patreon")))
+    for draft_id in (first, second):
+        x = store.get(draft_id).platform == "twitter"
+        confirm(store, draft_id, "https://x.com/someone/status/5" if x else "https://www.patreon.com/posts/lantern-1")
+    http.failing = {store.get(first).platform: status}
+    (event,) = poll(cfg, store, http, PUBS, env=ENV)
+    assert event.kind == "error" and f"HTTP {status}" in event.detail
+    assert not store.mint_report(first)["reported_at"] and not store.mint_report(first)["refused"]
+    assert store.mint_report(second)["reported_at"]
+
+    http.failing = {}  # it stayed queued, so it goes out once mint takes it
+    assert poll(cfg, store, http, PUBS, env=ENV) == []
+    assert store.mint_report(first)["reported_at"]
 
 
 def test_drafts_from_other_sources_are_never_reported(tmp_path, gate):

@@ -358,9 +358,11 @@ def send_reports(store: Store, env: Mapping[str, str], http: Http) -> list[Repor
         try:
             outcome, detail = _send(client, base, token, row)
         except HttpError as exc:
-            detail = _AWAY if exc.status == 0 else str(exc)
-            results += [Reported(r["draft_id"], "waiting", detail) for r in due[index:]]
-            break
+            if exc.status == 0:  # mint is out of reach, so it is for the rest too
+                results += [Reported(r["draft_id"], "waiting", _AWAY) for r in due[index:]]
+                break
+            # Mint answered, so this may be about this one report: it stays queued, and the rest are still sent.
+            outcome, detail = "waiting", str(exc)
         if outcome != "waiting":
             store.settle_mint_report(
                 row["draft_id"], reported=outcome == "sent", refused=outcome == "refused", error=detail

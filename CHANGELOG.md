@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   draft is no longer posted anyway, or its new time cleared as missed.
 - `drafting.models` picks the model for that task. A headline can use a different model from a digest;
   `ARGUS_HERALD_LLM_MODEL` is still the default when a task has no model of its own.
+- A post report argus-mint keeps answering with an unexpected status (a 400 or 500, say) no longer holds up the
+  reports queued after it. It stays queued and is tried again on the next poll.
 
 ### Changed
 
