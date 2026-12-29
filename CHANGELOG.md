@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `gh_stars` in `metrics.sqlite` keeps only when each star was given. It used to keep an unsalted hash of the
+  stargazer's login, which anyone could match to a name. The first open rebuilds the table without it and keeps every
+  star. Someone who unstars and stars again now counts as two stars given.
 - Requires argus-cortex 0.24 (`>=0.24.0,<0.25`). Timestamps read back from the store go through
   `parse_iso`. Media files are hashed with `sha256_file` instead of being read whole.
 
