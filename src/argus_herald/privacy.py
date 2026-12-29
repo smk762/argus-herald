@@ -247,7 +247,7 @@ def load_gate(privacy: Mapping[str, object] | None = None, env: Mapping[str, str
 
 
 def describe(hits: list[Hit]) -> str:
-    parts = [f"{hit.label} in {hit.field}: {hit.match!r} (accept as {hit.key!r})" for hit in hits]
+    parts = [f"{hit.label} in {hit.field}" for hit in hits]
     return "Refused by the privacy gate: " + "; ".join(parts)
 
 

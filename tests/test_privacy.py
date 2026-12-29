@@ -230,3 +230,17 @@ def test_scrub_leaves_no_part_of_a_longer_host_or_windows_path_and_keeps_its_own
     once = names.scrub("zz-term and a name")
     assert once == "[name] and a [name]"
     assert names.scrub(once) == once
+
+
+def test_describe_omits_matched_value_and_accept_key():
+    from argus_herald.privacy import describe
+
+    gate = Gate(deny_terms=["top-secret-codename"])
+    hits = gate.check({"body": "ship top-secret-codename from bob@corp.test"})
+    message = describe(hits)
+    assert "Refused by the privacy gate:" in message
+    assert "deny-listed term in body" in message
+    assert "email address in body" in message
+    for hit in hits:
+        assert hit.match not in message
+        assert hit.key not in message
