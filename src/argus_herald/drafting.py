@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
 from argus_cortex.gpu import GpuCoordinator, GpuLeaseRefused, GpuLeaseTimeout, NullCoordinator, coordinator_from_env
+from argus_cortex.net import plaintext_credential_host
 
 from argus_herald import declared
 from argus_herald.config import Audience, DraftingSettings
@@ -135,6 +136,8 @@ class OpenAICompatible(Backend):
         url = f"{base_url}/chat/completions"
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self.api_key and base_url == self.base_url:  # the key is the configured server's, not a node's
+            if host := plaintext_credential_host(url):
+                raise DraftingError(f"refusing to send {self.name} API key over plain http to {host}")
             headers["Authorization"] = f"Bearer {self.api_key}"
         body = {
             "model": self.model,

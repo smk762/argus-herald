@@ -600,3 +600,18 @@ def test_a_remote_draft_that_repeats_a_placeholder_is_refused():
     # A local model's text is its own: nothing was replaced in what it was sent.
     local = OpenAICompatible(Chat("Adds [name] fields."), "http://localhost/v1", "m")
     assert draft(local, x(), req, "", None) == "Adds [name] fields."
+
+
+def test_api_key_is_not_sent_over_plain_http_to_non_loopback_host(monkeypatch):
+    monkeypatch.delenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", raising=False)
+    seen = []
+
+    class Spy:
+        def request(self, method, url, body=None, headers=None):
+            seen.append((method, url, headers))
+            return 200, json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode()
+
+    backend = OpenAICompatible(Spy(), "http://192.168.0.9:11434/v1", "m", api_key="secret-key")
+    with pytest.raises(DraftingError, match="plain http"):
+        backend.generate("system", "prompt")
+    assert seen == []
