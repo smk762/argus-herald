@@ -430,6 +430,24 @@ def _collect_release(store: Store, http: Http, project: str, version: str, uploa
     return PollEvent("collect", project, version, detail="kept for the next digest")
 
 
+_DIGEST_BUILDING = "__building__"
+
+
+def _digest_incomplete(store: Store, settings, publishers: list[Publisher], row) -> bool:
+    """True when a digest row was left unfinished (e.g. process killed mid-build)."""
+    if row["error"] == _DIGEST_BUILDING:
+        return True
+    if row["site_hash"] or row["error"]:
+        return False
+    included = [r for r in store.releases(digest_id=row["id"]) if not r["excluded"]]
+    if not included:
+        return False
+    if store.list_drafts(post_key=f"digest:{row['period_from']}"):
+        return False
+    targets = [p for p in publishers if not settings.platforms or p.id in settings.platforms]
+    return any(p.wants([r["project"]]) for p in targets for r in included)
+
+
 def close_digests(
     config: Config, store: Store, publishers: list[Publisher], *, now: datetime | None = None
 ) -> list[PollEvent]:
@@ -440,12 +458,18 @@ def close_digests(
     if settings is None:
         return []
     now = now or datetime.now(UTC)
-    done = {row["period_from"] for row in store.digests()}
+    existing = {row["period_from"]: row for row in store.digests()}
     events: list[PollEvent] = []
     for window in closed_windows(settings, now):
-        if window.start.isoformat() in done:
+        key = window.start.isoformat()
+        row = existing.get(key)
+        if row is not None and not _digest_incomplete(store, settings, publishers, row):
             continue
-        digest_id = store.create_digest(window.start.isoformat(), window.period_to.isoformat(), window.closes_at)
+        if row is None:
+            digest_id = store.create_digest(key, window.period_to.isoformat(), window.closes_at)
+        else:
+            digest_id = int(row["id"])
+        store.update_digest(digest_id, error=_DIGEST_BUILDING)
         from argus_herald.drafting import configured_backend
         from argus_herald.http import HttpClient
 
@@ -461,9 +485,13 @@ def close_digests(
         except Exception as exc:
             # A digest that failed to build would otherwise count as done and never be retried.
             log.warning("The digest for %s failed to build", window.start, exc_info=True)
-            store.drop_digest(digest_id)
+            if not store.list_drafts(post_key=f"digest:{key}"):
+                store.drop_digest(digest_id)
             events.append(PollEvent("error", f"digest {window.start}", str(window.period_to), detail=str(exc)))
             continue
+        current_digest = store.digest(digest_id)
+        if current_digest is not None and current_digest["error"] == _DIGEST_BUILDING:
+            store.update_digest(digest_id, error=None)
         if warning:
             status = f"{status}; {warning}"
         events.append(

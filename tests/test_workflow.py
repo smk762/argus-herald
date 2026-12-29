@@ -863,3 +863,36 @@ def test_approve_refuses_when_draft_is_edited_before_transition(tmp_path, gate):
     assert current.body == "Edited unseen text"
     store.close()
 
+
+def test_close_digests_recovers_digest_row_left_by_interrupted_build(tmp_path):
+    from datetime import date
+
+    from argus_herald.config import Config, DigestSettings
+    from argus_herald.workflow import close_digests
+
+    cfg = Config(
+        users=[],
+        projects=[],
+        ignore=[],
+        destinations={},
+        store_path=tmp_path / "state.sqlite",
+        digest=DigestSettings(anchor=date(2026, 11, 16), window_days=7),
+    )
+    store = Store(cfg.store_path)
+    store.add_release(
+        project="argus-atlas",
+        version="0.2.0",
+        released_at="2026-11-18T12:00:00+00:00",
+        summary="Atlas",
+        notes="Fixes",
+        url="https://pypi.org/project/argus-atlas/0.2.0/",
+    )
+    # Simulate a process killed right after create_digest committed, before build_digest finished.
+    store.create_digest("2026-11-16", "2026-11-22", "2026-11-23T00:00:00+00:00")
+    assert store.list_drafts(post_key="digest:2026-11-16") == []
+
+    events = close_digests(cfg, store, [TwitterPublisher()], now=datetime(2026, 11, 24, tzinfo=UTC))
+    assert len(events) == 1 and events[0].kind == "digest" and events[0].draft_ids
+    assert len(store.list_drafts(post_key="digest:2026-11-16")) == 1
+    assert store.digest(1)["error"] is None
+    store.close()
