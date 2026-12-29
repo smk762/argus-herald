@@ -27,6 +27,23 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+      - name: The tagged commit is on the release branch
+        # A final is on main; a pre-release may still be on dev. A tag on an unmerged branch
+        # builds and publishes nothing. Copied from argus-atlas.
+        run: |
+          git fetch -q origin +refs/heads/dev:refs/remotes/origin/dev +refs/heads/main:refs/remotes/origin/main
+          case "$GITHUB_REF_NAME" in
+            *-*|*rc*|*a[0-9]*|*b[0-9]*) branches="dev main" ;;
+            *) branches="main" ;;
+          esac
+          for branch in $branches; do
+            if git merge-base --is-ancestor "$GITHUB_SHA" "origin/$branch"; then
+              echo "$GITHUB_REF_NAME is on $branch"
+              exit 0
+            fi
+          done
+          echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on: $branches. Nothing is published."
+          exit 1
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true

@@ -31,11 +31,12 @@ class Chat:
     """An OpenAI-compatible server that answers with the queued replies, in order."""
 
     def __init__(self, *replies, status=200):
-        self.replies, self.status, self.prompts = list(replies), status, []
+        self.replies, self.status, self.prompts, self.models = list(replies), status, [], []
 
     def request(self, method, url, body=None, headers=None):
         payload = json.loads(body)
         self.prompts.append(payload["messages"])
+        self.models.append(payload["model"])
         text = self.replies.pop(0) if self.replies else ""
         return self.status, json.dumps({"choices": [{"message": {"content": text}}]}).encode()
 
@@ -193,6 +194,23 @@ def test_backend_config_and_urls(tmp_path):
         "pypi: {projects: [a]}\ndrafting: {backend: openai_compatible, models: {digest: big}}\n", encoding="utf-8"
     )
     assert load_config(path).drafting.model_for("digest") == "big"
+
+
+def test_each_task_asks_its_own_model():
+    """drafting.models is documented and validated; each task must actually send that model name."""
+    chat = Chat(GOOD, "A plain sentence about the release.")
+    backend = OpenAICompatible(
+        chat, "http://localhost/v1", "default", models=(("digest", "big"), ("headline", "small"))
+    )
+    draft(backend, x(), Request("digest", "facts", OPENING), "https://e.org", None)
+    draft(backend, x(), Request("headline", "facts"), "", None)
+    assert chat.models == ["big", "small"]
+    env = {"ARGUS_HERALD_LLM_BASE_URL": "http://192.168.0.9:11434/v1", "ARGUS_HERALD_LLM_MODEL": "mistral-nemo"}
+    configured = backend_from(
+        DraftingSettings(backend="openai_compatible", models=(("headline", "other-model"),)), env, Chat()
+    )
+    assert configured.for_task("digest").model == "mistral-nemo"
+    assert configured.for_task("headline").model == "other-model"
 
 
 def test_anthropic_request_shape_and_refusal(monkeypatch):

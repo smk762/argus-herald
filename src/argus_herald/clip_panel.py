@@ -70,6 +70,7 @@ def build(
         current = freshness.current(clip, check)
         perf = performance.get(clip["id"])
         last = perf.last if perf else None
+        state = current["state"] if current else NOT_CHECKED
         rows.append(
             ClipRow(
                 id=clip["id"],
@@ -77,7 +78,7 @@ def build(
                 demo=clip["demo"] or "",
                 format=clip["format"] or "",
                 status=clip["status"],
-                freshness=current["state"] if current else NOT_CHECKED,
+                freshness=state if state in FRESHNESS else "unknown",
                 age=f"as of {freshness.ago(current['checked_at'], now)}"
                 if current and current["failed_at"] and current["checked_at"]
                 else "",

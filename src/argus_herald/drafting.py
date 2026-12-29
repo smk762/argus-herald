@@ -85,16 +85,34 @@ class Backend:
     def generate(self, system: str, prompt: str) -> str:  # pragma: no cover - overridden
         raise NotImplementedError
 
+    def for_task(self, task: str) -> Backend:
+        """This backend, or a copy that asks the model configured for *task*."""
+        return self
+
 
 class OpenAICompatible(Backend):
     name = "openai_compatible"
 
     def __init__(
-        self, http: Http, base_url: str, model: str, api_key: str = "", gpu: GpuCoordinator | None = None
+        self,
+        http: Http,
+        base_url: str,
+        model: str,
+        api_key: str = "",
+        gpu: GpuCoordinator | None = None,
+        models: tuple[tuple[str, str], ...] = (),
     ) -> None:
         super().__init__(model)
         self.http, self.base_url, self.api_key = http, base_url.rstrip("/"), api_key
         self.gpu = gpu or NullCoordinator()
+        self.models = dict(models)
+
+    def for_task(self, task: str) -> OpenAICompatible:
+        model = self.models.get(task) or self.model
+        if model == self.model:
+            return self
+        clone = OpenAICompatible(self.http, self.base_url, model, self.api_key, self.gpu, tuple(self.models.items()))
+        return clone
 
     def generate(self, system: str, prompt: str) -> str:
         """One model call, holding a GPU lease for exactly that call. A lease that is refused or not
@@ -144,9 +162,16 @@ class AnthropicBackend(Backend):
     name = "anthropic"
     remote = True
 
-    def __init__(self, model: str, effort: str, timeout: int) -> None:
+    def __init__(self, model: str, effort: str, timeout: int, models: tuple[tuple[str, str], ...] = ()) -> None:
         super().__init__(model)
         self.effort, self.timeout = effort, timeout
+        self.models = dict(models)
+
+    def for_task(self, task: str) -> AnthropicBackend:
+        model = self.models.get(task) or self.model
+        if model == self.model:
+            return self
+        return AnthropicBackend(model, self.effort, self.timeout, tuple(self.models.items()))
 
     def generate(self, system: str, prompt: str) -> str:
         try:
@@ -191,9 +216,13 @@ def backend_from(settings: DraftingSettings, env: Mapping[str, str], http: Http)
             gpu = coordinator_from_env()
         except ValueError as exc:  # an unknown ARGUS_GPU_COORDINATOR
             raise DraftingError(str(exc)) from exc
-        return OpenAICompatible(client, base, model, declared.read(declared.LLM_API_KEY, env).strip(), gpu)
+        return OpenAICompatible(
+            client, base, model, declared.read(declared.LLM_API_KEY, env).strip(), gpu, settings.models
+        )
     if settings.backend == "anthropic":
-        return AnthropicBackend(settings.model or DEFAULT_CLAUDE_MODEL, settings.effort, settings.timeout)
+        return AnthropicBackend(
+            settings.model or DEFAULT_CLAUDE_MODEL, settings.effort, settings.timeout, settings.models
+        )
     return None
 
 
@@ -402,6 +431,7 @@ def scrubber(backend: Backend, gate: Gate | None) -> Callable[[str], str]:
 
 def draft(backend: Backend, publisher: Publisher, request: Request, link: str, gate: Gate | None) -> str:
     """Generate the post text, checked against the rules. Raises DraftingError to fall back."""
+    backend = backend.for_task(request.task)
     scrub = scrubber(backend, gate)
     if scrub(request.opening) != request.opening:  # the post must start with it, so no draft could pass
         raise DraftingError("the opening line has private text; it is not sent to a remote model")

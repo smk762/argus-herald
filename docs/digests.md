@@ -40,7 +40,7 @@ A model can write the first draft of each digest and headline post: it picks the
 ```yaml
 drafting:
   backend: openai_compatible     # template (default) | openai_compatible | anthropic
-  models: {headline: other-model}  # optional, per task
+  models: {headline: other-model}  # optional, per task; wins over drafting.model and ARGUS_HERALD_LLM_MODEL
 ```
 
 - **`openai_compatible`** is a local server (Ollama's `/v1`, llama.cpp, vLLM), so draft inputs stay on your network. Put `ARGUS_HERALD_LLM_BASE_URL` (for example `http://<your-ollama-host>:11434/v1`; plain `http://` is accepted only for this machine or a private address) and `ARGUS_HERALD_LLM_MODEL` in `.env`, never in the committed config. `llama3.1:8b-instruct` did best in testing. On a GPU shared with other Argus services, each model call holds a GPU lease from argus-cortex (kind `draft` in `gpu-tenant.yaml`, batch priority), so argus-iris can queue it behind a person's work and make room for the model. Leasing is off until `ARGUS_GPU_COORDINATOR` is set (`lease` for this host, or `broker` with `pip install 'argus-herald[gpu]'`). When the broker places the call on another node, herald sends it there, but still only to this machine or a private address. A lease that is refused or not granted in time falls back to the template draft.

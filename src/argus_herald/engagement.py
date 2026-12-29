@@ -25,6 +25,7 @@ from urllib.parse import quote, urlparse
 
 from argus_cortex import net
 from argus_cortex.net import UrlRefused, check_url
+from argus_cortex.timestamps import parse_iso
 
 from argus_herald import declared
 from argus_herald.http import _LAN_SUFFIXES, USER_AGENT, Http, HttpClient, HttpError, send_json
@@ -41,8 +42,10 @@ DEVTO_PLATFORMS = ("devto", "dev.to")
 
 
 def _parse(value: str) -> datetime:
-    stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
+    stamp = parse_iso(value)
+    if stamp is None:
+        raise ValueError(value)
+    return stamp
 
 
 def _iso(value: datetime) -> str:

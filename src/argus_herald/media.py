@@ -16,7 +16,6 @@ What was removed is recorded so the reviewer sees it.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import shutil
@@ -24,6 +23,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from argus_cortex.hashing import sha256_file
 from PIL import Image, ImageOps, ImageSequence
 
 IMAGE_EXT = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP"}
@@ -75,7 +75,7 @@ def clean(source: Path, out_dir: Path) -> Cleaned:
     if not source.is_file():
         raise MediaError(f"No such file: {source}")
     kind = kind_of(source)
-    digest = hashlib.sha256(source.read_bytes()).hexdigest()[:20]
+    digest = sha256_file(source)[:20]
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / f"{digest}{source.suffix.lower()}"
     if kind == "image":
