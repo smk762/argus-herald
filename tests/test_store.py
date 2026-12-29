@@ -88,3 +88,46 @@ def test_transition_and_mint_reports_roll_back_with_an_enclosing_transaction(tmp
     assert store.transition(draft_id, ("pending",), "approved") is not None
     store.close()
     assert Store(tmp_path / "s.sqlite").get(draft_id).status == "approved"
+
+
+def test_github_notes_update_skips_release_already_in_a_closed_digest(tmp_path):
+    store = Store(tmp_path / "s.sqlite")
+    assert _add(store, "pypi", notes="Original notes") is True
+    store.create_digest("2026-11-16", "2026-11-22", "2026-11-23T00:00:00+00:00")
+    assert _add(store, "github", notes="Later edited GitHub notes") is False
+    assert store.release("argus-atlas", "0.4.0", source="pypi")["notes"] == "Original notes"
+    store.close()
+
+
+def test_add_release_reads_twin_inside_an_immediate_transaction(tmp_path):
+    store = Store(tmp_path / "s.sqlite")
+    in_tx = []
+    real_release = store.release
+
+    def spy_release(project, version, source="pypi"):
+        in_tx.append(store.conn.in_transaction)
+        return real_release(project, version, source)
+
+    store.release = spy_release
+    assert _add(store, "pypi", notes="PyPI notes") is True
+    assert _add(store, "github", notes="GitHub notes") is False
+    assert in_tx == [True, True]
+    assert len(store.releases()) == 1
+    store.close()
+
+
+def test_refresh_text_respects_set_note_and_preserves_omitted_note(tmp_path):
+    store = Store(tmp_path / "s.sqlite")
+    draft_id, _ = store.add_draft(
+        project="argus-atlas", version="0.1.0", platform="twitter", title="", body="old", link="l"
+    )
+    before = store.get(draft_id)
+    store.set_note(draft_id, "reviewer note")
+    # A refresh with expect captured before set_note must not overwrite the new note.
+    assert store.refresh_text(draft_id, "", "new", expect=before) is False
+    assert store.get(draft_id).note == "reviewer note"
+    # Omitting note leaves the existing note intact.
+    assert store.refresh_text(draft_id, "", "new", expect=store.get(draft_id)) is True
+    assert store.get(draft_id).body == "new"
+    assert store.get(draft_id).note == "reviewer note"
+    store.close()

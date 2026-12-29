@@ -186,6 +186,9 @@ def release_key(project: str, version: str) -> str:
     return f"release:{project}=={version}"
 
 
+_UNSET: object = object()
+
+
 class Store:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -367,30 +370,33 @@ class Store:
         """Record a release for the digest. A version on both PyPI and GitHub is kept once, under
         pypi, with the GitHub notes. Returns True only when a new row was added, not when a twin was merged."""
         other = "github" if source == "pypi" else "pypi" if source == "github" else None
-        twin = self.release(project, version, other) if other else None
-        if twin is not None and source == "github":
-            if notes.strip():
-                self.conn.execute("UPDATE releases SET notes = ? WHERE id = ?", (notes, twin["id"]))
-            return False
-        if twin is not None and source == "pypi":
-            if twin["digest_id"] is not None:
-                return False  # already announced as a GitHub release in a closed digest
-            notes = twin["notes"] if twin["notes"].strip() else notes
-            released_at = min(released_at or twin["released_at"], twin["released_at"])
-            # One statement turns the GitHub row into the PyPI one: nothing is lost if the process
-            # stops here, and what a person set on it (excluded) stays.
-            self.conn.execute(
-                "UPDATE OR IGNORE releases SET source = ?, released_at = ?, summary = ?, notes = ?, url = ? "
-                "WHERE id = ?",
-                (source, released_at, summary, notes, url, twin["id"]),
+        with self.transaction(immediate=True):
+            twin = self.release(project, version, other) if other else None
+            if twin is not None and source == "github":
+                if twin["digest_id"] is not None:
+                    return False  # already announced in a closed digest
+                if notes.strip():
+                    self.conn.execute("UPDATE releases SET notes = ? WHERE id = ?", (notes, twin["id"]))
+                return False
+            if twin is not None and source == "pypi":
+                if twin["digest_id"] is not None:
+                    return False  # already announced as a GitHub release in a closed digest
+                notes = twin["notes"] if twin["notes"].strip() else notes
+                released_at = min(released_at or twin["released_at"], twin["released_at"])
+                # One statement turns the GitHub row into the PyPI one: nothing is lost if the process
+                # stops here, and what a person set on it (excluded) stays.
+                self.conn.execute(
+                    "UPDATE OR IGNORE releases SET source = ?, released_at = ?, summary = ?, notes = ?, url = ? "
+                    "WHERE id = ?",
+                    (source, released_at, summary, notes, url, twin["id"]),
+                )
+                return False  # the same row under its PyPI source, not a new one
+            cur = self.conn.execute(
+                "INSERT OR IGNORE INTO releases (source, project, version, released_at, seen_at, summary, notes, url) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (source, project, version, released_at or utc_now_iso(), utc_now_iso(), summary, notes, url),
             )
-            return False  # the same row under its PyPI source, not a new one
-        cur = self.conn.execute(
-            "INSERT OR IGNORE INTO releases (source, project, version, released_at, seen_at, summary, notes, url) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (source, project, version, released_at or utc_now_iso(), utc_now_iso(), summary, notes, url),
-        )
-        return bool(cur.rowcount)
+            return bool(cur.rowcount)
 
     def releases(self, *, digest_id: int | None = None, open_only: bool = False) -> list[sqlite3.Row]:
         """Releases of one digest, or those not in any digest yet (open_only), oldest first."""
@@ -467,22 +473,27 @@ class Store:
         body: str,
         reply: str = "",
         drafted_by: str = "template",
-        note: str | None = None,
+        note: object = _UNSET,
         *,
         force: bool = False,
         expect: Draft | None = None,
     ) -> bool:
         """Replace a pending draft's text only if a person hasn't edited it (or force). With expect,
-        only if the draft is still as expect read it: the same text, and not touched since (a draft
+        only if the draft is still as expect read it: the same text, note, and not touched since (a draft
         that was approved or withdrawn and came back to pending has a newer updated_at)."""
         conditions = "" if force else " AND edited = 0"
-        params: list[object] = [title, body, reply, drafted_by, note, utc_now_iso(), draft_id]
+        assignments = ["title = ?", "body = ?", "reply = ?", "drafted_by = ?"]
+        params: list[object] = [title, body, reply, drafted_by]
+        if note is not _UNSET:
+            assignments.append("note = ?")
+            params.append(note)
+        assignments.extend(["edited = 0", "updated_at = ?"])
+        params.extend([utc_now_iso(), draft_id])
         if expect is not None:
-            conditions += " AND title = ? AND body = ? AND reply = ? AND edited = ? AND updated_at = ?"
-            params += [expect.title, expect.body, expect.reply, int(expect.edited), expect.updated_at]
+            conditions += " AND title = ? AND body = ? AND reply = ? AND note IS ? AND edited = ? AND updated_at = ?"
+            params += [expect.title, expect.body, expect.reply, expect.note, int(expect.edited), expect.updated_at]
         cur = self.conn.execute(
-            "UPDATE drafts SET title = ?, body = ?, reply = ?, drafted_by = ?, note = ?, edited = 0, updated_at = ? "
-            f"WHERE id = ? AND status = 'pending'{conditions}",
+            f"UPDATE drafts SET {', '.join(assignments)} WHERE id = ? AND status = 'pending'{conditions}",
             params,
         )
         return bool(cur.rowcount)
@@ -837,7 +848,7 @@ class Store:
         return [row["t"] for row in rows]
 
     def set_note(self, draft_id: int, note: str | None) -> None:
-        self.conn.execute("UPDATE drafts SET note = ? WHERE id = ?", (note, draft_id))
+        self.conn.execute("UPDATE drafts SET note = ?, updated_at = ? WHERE id = ?", (note, utc_now_iso(), draft_id))
 
     def accept_hit(self, draft_id: int, key: str, note: str) -> None:
         self.conn.execute(
