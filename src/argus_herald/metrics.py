@@ -18,9 +18,9 @@ Every write is an upsert, so `collect` can run as often as you like.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -60,10 +60,11 @@ CREATE TABLE IF NOT EXISTS gh_paths (
     count INTEGER NOT NULL, uniques INTEGER NOT NULL,
     PRIMARY KEY (repo, snapshot_date, path)
 );
--- One row per star. The stargazer is kept only as a hash, enough to de-duplicate.
+-- One row per star. Nothing about the stargazer is kept: a star is known by its time, and nth tells
+-- apart stars a repo got in the same second.
 CREATE TABLE IF NOT EXISTS gh_stars (
-    repo TEXT NOT NULL, user_hash TEXT NOT NULL, starred_at TEXT NOT NULL,
-    PRIMARY KEY (repo, user_hash)
+    repo TEXT NOT NULL, starred_at TEXT NOT NULL, nth INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (repo, starred_at, nth)
 );
 CREATE TABLE IF NOT EXISTS gh_star_counts (
     repo TEXT NOT NULL, date TEXT NOT NULL, stars INTEGER NOT NULL,
@@ -130,6 +131,7 @@ class Metrics:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self._add_site_host()
+        self._drop_star_logins()
         self.conn.executescript(_SCHEMA)
         self._schema: dict[str, dict[str, int]] = {}
 
@@ -156,6 +158,29 @@ class Metrics:
     def _needs_site_host(self) -> bool:
         columns = [row["name"] for row in self.conn.execute("PRAGMA table_info(site_traffic)")]
         return bool(columns) and "host" not in columns
+
+    def _drop_star_logins(self) -> None:
+        """gh_stars was keyed by a hash of the stargazer's login, which anyone could look up. The table
+        is rebuilt without it; every star keeps its row and time."""
+        if not self._has_star_logins():
+            return
+        self.conn.execute("PRAGMA secure_delete = ON")  # overwrite the dropped hashes, not just unlink them
+        with self.transaction(immediate=True):  # as above: look again under the write lock
+            if not self._has_star_logins():
+                return
+            self.conn.execute("ALTER TABLE gh_stars RENAME TO gh_stars_old")
+            self.conn.execute(
+                "CREATE TABLE gh_stars (repo TEXT NOT NULL, starred_at TEXT NOT NULL, nth INTEGER NOT NULL DEFAULT 0, "
+                "PRIMARY KEY (repo, starred_at, nth))"
+            )
+            self.conn.execute(
+                "INSERT INTO gh_stars (repo, starred_at, nth) SELECT repo, starred_at, "
+                "ROW_NUMBER() OVER (PARTITION BY repo, starred_at) - 1 FROM gh_stars_old"
+            )
+            self.conn.execute("DROP TABLE gh_stars_old")
+
+    def _has_star_logins(self) -> bool:
+        return any(row["name"] == "user_hash" for row in self.conn.execute("PRAGMA table_info(gh_stars)"))
 
     def close(self) -> None:
         self.conn.close()
@@ -444,15 +469,12 @@ def collect_stars(metrics: Metrics, http: Http, owner: str, repos: list[str], to
         """Store one page: (items on the page, stars on it, stars that were new)."""
         url = f"{GITHUB_API}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/stargazers?per_page=100&page={page}"
         batch = _get_json(http, url, headers)
-        rows = [
-            {
-                "repo": repo,
-                "user_hash": _hash((item.get("user") or {}).get("login") or ""),
-                "starred_at": str(item.get("starred_at") or ""),
-            }
-            for item in batch
-            if isinstance(item, dict) and item.get("starred_at")
-        ]
+        times = [str(item["starred_at"]) for item in batch if isinstance(item, dict) and item.get("starred_at")]
+        same_second: Counter[str] = Counter()
+        rows = []
+        for starred_at in times:
+            rows.append({"repo": repo, "starred_at": starred_at, "nth": same_second[starred_at]})
+            same_second[starred_at] += 1
         before = metrics.count("gh_stars", repo=repo)
         metrics.upsert("gh_stars", rows)
         return len(batch), len(rows), metrics.count("gh_stars", repo=repo) - before
@@ -703,7 +725,3 @@ def record_account(
             }
         ],
     )
-
-
-def _hash(login: str) -> str:
-    return hashlib.sha256(login.lower().encode("utf-8")).hexdigest()[:16]
