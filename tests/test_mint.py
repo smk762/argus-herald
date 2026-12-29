@@ -16,7 +16,7 @@ from argus_herald.platforms import DiscordPublisher, PatreonPublisher, TwitterPu
 from argus_herald.store import Store
 from argus_herald.workflow import ReviewError, approve, confirm, poll, publish_draft
 
-BASE = "http://mint.lan:8000"
+BASE = "https://mint.lan:8000"
 ENV = {"ARGUS_MINT_URL": BASE + "/", "ARGUS_MINT_POSTER_TOKEN": "poster-token"}
 PUBS = [TwitterPublisher(), DiscordPublisher(), PatreonPublisher()]
 
@@ -432,3 +432,25 @@ def test_the_attached_image_is_the_cleaned_copy_whose_hash_was_checked(tmp_path)
         # The file posted lives in the cleaned folder, not the raw download, and is the bytes mint reviewed.
         assert attached.parent == cfg.media_root / "clean"
         assert hashlib.sha256(attached.read_bytes()).hexdigest() == http.items[0]["image_sha256"]
+
+
+def test_poster_token_is_not_sent_over_plain_http_to_non_loopback_host(tmp_path, monkeypatch):
+    from argus_herald.models import Post
+    from argus_herald.workflow import compose
+
+    monkeypatch.delenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", raising=False)
+    store = Store(tmp_path / "state.sqlite")
+    (draft_id,) = compose(store, [TwitterPublisher()], Post(kind="teaser", subject="s", text="t", link=""))
+    store.add_mint_report(draft_id, mint_id="abc123", platform="twitter", url=None, at="2026-11-18", sha256="0" * 64)
+    seen = []
+
+    class Spy:
+        def request(self, method, url, body=None, headers=None):
+            seen.append((method, url, headers))
+            return 200, b"{}"
+
+    plain_env = {"ARGUS_MINT_URL": "http://mint.lan:8000", "ARGUS_MINT_POSTER_TOKEN": "poster-token"}
+    (reported,) = mint.send_reports(store, plain_env, Spy())
+    assert reported.outcome == "waiting"
+    assert "plain http" in reported.detail
+    assert seen == []

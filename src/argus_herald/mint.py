@@ -29,6 +29,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from argus_cortex.hashing import sha256_file
+from argus_cortex.net import plaintext_credential_host
 from argus_cortex.peers import OFF, PeerRefused, peer_url
 
 from argus_herald import declared
@@ -397,6 +398,8 @@ def _send(http: Http, base: str, token: str, row: dict) -> tuple[str, str]:
     if not _ID.fullmatch(row["mint_id"]):
         return "refused", f"{row['mint_id']!r} isn't a draft id mint accepts"
     url = f"{base}/drafts/{row['mint_id']}/posted"
+    if host := plaintext_credential_host(url):
+        return "waiting", f"refusing to send {TOKEN_ENV} over plain http to {host}"
     payload = {"where": row["platform"], "url": row["url"], "at": row["at"], "sha256": row["sha256"]}
     status, body = send_json(http, url, payload, headers={"Authorization": f"Bearer {token}"})
     if status in (200, 201):
