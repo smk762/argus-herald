@@ -1,4 +1,6 @@
 import json
+import sqlite3
+from datetime import UTC, datetime, timedelta
 
 from argus_herald.config import load_config
 from argus_herald.metrics import Metrics, collect
@@ -93,7 +95,8 @@ def test_collect_everything_with_a_token_and_it_is_idempotent(tmp_path):
     ]
     assert q("SELECT referrer, uniques FROM gh_referrers ORDER BY referrer") == [("bsky.app", 2), ("t.co", 4)]
     assert q("SELECT COUNT(*) FROM gh_stars") == [(3,)]
-    assert "u0" not in str(q("SELECT user_hash FROM gh_stars"))  # logins aren't stored
+    columns = [r["name"] for r in metrics.conn.execute("PRAGMA table_info(gh_stars)")]
+    assert columns == ["repo", "starred_at", "nth"]  # nothing about the stargazer, not even a hash
     assert q("SELECT date, downloads FROM pypi_downloads ORDER BY date") == [("2026-11-14", 10), ("2026-11-15", 12)]
     assert q("SELECT kind, source, version, url FROM events ORDER BY kind, version") == [
         ("broadcast", "twitter", "0.2.0", "https://x.com/dragonhound3/status/5"),
@@ -146,11 +149,17 @@ class Stargazers:
     def __init__(self, logins):
         self.logins = list(logins)
         self.pages = []
+        self.times = {}
+
+    def when(self, login):
+        """Each login's star, a second after the last new one: GitHub lists the oldest first."""
+        start = datetime(2026, 11, 10, tzinfo=UTC)
+        return self.times.setdefault(login, (start + timedelta(seconds=len(self.times))).isoformat())
 
     def request(self, method, url, body=None, headers=None):
         page = int(url.rsplit("page=", 1)[1])
         self.pages.append(page)
-        items = [{"starred_at": "2026-11-10T00:00:00Z", "user": {"login": login}} for login in self.logins]
+        items = [{"starred_at": self.when(login), "user": {"login": login}} for login in self.logins]
         return 200, json.dumps(items[(page - 1) * 100 : page * 100]).encode()
 
 
@@ -215,7 +224,7 @@ def test_upsert_and_count_only_take_names_the_schema_has(tmp_path):
     import pytest
 
     m = Metrics(tmp_path / "m.sqlite")
-    row = {"repo": "argus-atlas", "user_hash": "h", "starred_at": "2026-11-10T00:00:00Z"}
+    row = {"repo": "argus-atlas", "nth": 0, "starred_at": "2026-11-10T00:00:00Z"}
     with pytest.raises(ValueError, match="no table"):
         m.upsert("gh_stars; DROP TABLE events", [row])
     with pytest.raises(ValueError, match="no column"):
@@ -223,7 +232,7 @@ def test_upsert_and_count_only_take_names_the_schema_has(tmp_path):
     with pytest.raises(ValueError, match="no column"):
         m.count("gh_stars", **{"1 OR 1": 1})
     with pytest.raises(ValueError, match="same columns"):
-        m.upsert("gh_stars", [row, {"repo": "argus-atlas", "user_hash": "h2"}])
+        m.upsert("gh_stars", [row, {"repo": "argus-atlas", "nth": 1}])
     assert m.count("gh_stars") == 0 and m.count("events") == 0
 
 
@@ -231,12 +240,10 @@ def test_an_interrupted_transaction_is_rolled_back(tmp_path):
     import pytest
 
     m = Metrics(tmp_path / "m.sqlite")
-    row = {"repo": "argus-atlas", "user_hash": "h", "starred_at": "2026-11-10T00:00:00Z"}
+    row = {"repo": "argus-atlas", "nth": 0, "starred_at": "2026-11-10T00:00:00Z"}
     for interrupt in (KeyboardInterrupt, SystemExit, GeneratorExit):
         with pytest.raises(interrupt), m.transaction():
-            m.conn.execute(
-                "INSERT INTO gh_stars (repo, user_hash, starred_at) VALUES (:repo, :user_hash, :starred_at)", row
-            )
+            m.conn.execute("INSERT INTO gh_stars (repo, starred_at, nth) VALUES (:repo, :starred_at, :nth)", row)
             raise interrupt
         assert not m.conn.in_transaction and m.count("gh_stars") == 0
     assert m.upsert("gh_stars", [row]) and m.count("gh_stars") == 1  # the connection still works
@@ -344,3 +351,40 @@ def test_site_traffic_migration_is_not_run_twice_by_racing_processes(tmp_path, m
     m = Metrics(path)
     rows = m.conn.execute("SELECT date, host, path FROM site_traffic ORDER BY date").fetchall()
     assert [tuple(r) for r in rows] == [("2026-11-20", "", "/"), ("2026-11-21", "example.com", "/")]
+
+
+def test_stars_given_in_the_same_second_are_each_counted_once(tmp_path):
+    from argus_herald.metrics import collect_stars
+
+    m = Metrics(tmp_path / "m.sqlite")
+    http = Stargazers(["a", "b", "c"])
+    http.times = {login: "2026-11-10T00:00:00Z" for login in http.logins}
+    assert "(3 new)" in collect_stars(m, http, "smk762", ["argus-atlas"], "t")
+    assert "(0 new)" in collect_stars(m, http, "smk762", ["argus-atlas"], "t")
+
+
+def test_opening_an_older_file_drops_the_login_hashes_and_keeps_every_star(tmp_path):
+    from argus_herald.metrics import collect_stars
+
+    path = tmp_path / "m.sqlite"
+    http = Stargazers(["a", "b", "c"])
+    http.times = {"a": "2026-11-10T00:00:00Z", "b": "2026-11-10T00:00:00Z", "c": "2026-11-11T00:00:00Z"}
+    hashes = {login: f"feedface0000000{login}" for login in http.logins}
+    old = sqlite3.connect(path)
+    old.execute(
+        "CREATE TABLE gh_stars (repo TEXT NOT NULL, user_hash TEXT NOT NULL, starred_at TEXT NOT NULL, "
+        "PRIMARY KEY (repo, user_hash))"
+    )
+    old.executemany(
+        "INSERT INTO gh_stars VALUES ('argus-atlas', ?, ?)", [(hashes[u], t) for u, t in http.times.items()]
+    )
+    old.commit()
+    old.close()
+
+    m = Metrics(path)
+    rows = [tuple(r) for r in m.conn.execute("SELECT starred_at, nth FROM gh_stars ORDER BY starred_at, nth")]
+    assert rows == [("2026-11-10T00:00:00Z", 0), ("2026-11-10T00:00:00Z", 1), ("2026-11-11T00:00:00Z", 0)]
+    assert "(0 new)" in collect_stars(m, http, "smk762", ["argus-atlas"], "t")  # the same stars, recognised
+    m.close()
+    assert b"feedface" not in path.read_bytes()  # not left behind in the file's free pages
+    Metrics(path).close()  # and a second open has nothing to do
