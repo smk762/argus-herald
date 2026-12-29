@@ -9,11 +9,12 @@ from datetime import UTC, datetime
 from urllib.parse import quote
 from xml.parsers import expat
 
+from argus_cortex.timestamps import parse_iso
+
 from argus_herald.http import Http, HttpError, check_url
 
 _ATOM = "{http://www.w3.org/2005/Atom}"
 _MEDIA = "{http://search.yahoo.com/mrss/}"
-_YT = "{http://www.youtube.com/xml/schemas/2015}"
 CHANNEL_ID = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
 MAX_FEED_BYTES = 2_000_000
 
@@ -126,11 +127,7 @@ def _order(item: FeedItem) -> tuple[bool, datetime, str]:
 
 def _when(stamp: str) -> datetime | None:
     """An entry's timestamp as an aware datetime, or None when it has none that can be read."""
-    try:
-        when = datetime.fromisoformat(stamp)
-    except ValueError:
-        return None
-    return when if when.tzinfo else when.replace(tzinfo=UTC)
+    return parse_iso(stamp)
 
 
 def _text(node: ET.Element, path: str) -> str:

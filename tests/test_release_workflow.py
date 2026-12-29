@@ -61,3 +61,13 @@ def test_release_notes_are_the_versions_changelog_section() -> None:
         # A neighbouring version must not be swallowed: 0.4.0 is a prefix of neither 0.4.1 nor 0.5.0,
         # and the section ends at the next version's heading.
         assert "\n## [" not in "\n" + notes
+
+
+def test_a_tag_must_be_on_the_release_branch() -> None:
+    """A tag on an unmerged branch must not publish. The build job checks ancestry before uv build."""
+    workflow = yaml.safe_load(RELEASE.read_text())
+    run = "\n".join(step.get("run", "") for step in workflow["jobs"]["build"]["steps"])
+    assert "git merge-base --is-ancestor" in run
+    assert "origin/$branch" in run
+    assert 'branches="main"' in run
+    assert 'branches="dev main"' in run

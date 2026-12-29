@@ -44,6 +44,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from statistics import median
 
+from argus_cortex.timestamps import parse_iso
+
 from argus_herald.config import PerformanceSettings
 from argus_herald.dashboard import connect, engagement_score, platform_key
 from argus_herald.metrics import PostRef, posts_out
@@ -271,11 +273,7 @@ def latest_samples(metrics_file: Path) -> dict[tuple[str, str], dict]:
 
 
 def _when(value: object) -> datetime | None:
-    try:
-        stamp = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
+    return parse_iso(value)
 
 
 def _engagements(sample: dict) -> int:
