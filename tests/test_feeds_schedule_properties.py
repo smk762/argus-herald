@@ -92,6 +92,14 @@ _BARE = {"title": "", "link": "https://a.org/", "rel": None, "updated": None, "s
     [{"id": "a:0", "published": "0001-01-01T00:00:00+14:00", **_BARE}, {"id": "a:1", "published": None, **_BARE}],
     Random(0),
 )
+# Pinned: a time whose offset takes it past year 9999 in UTC is dated, and the latest.
+@example(
+    [
+        {"id": "a:0", "published": "9999-12-31T23:59:59-14:00", **_BARE},
+        {"id": "a:1", "published": "2026-11-23", **_BARE},
+    ],
+    Random(0),
+)
 def test_a_feed_comes_back_oldest_first_whatever_order_it_was_written_in(items: list[dict], rnd) -> None:
     got = parse_atom(_feed_xml(items))
     # Every entry with an id and a link is there, and no other.

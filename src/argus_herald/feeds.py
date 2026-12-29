@@ -127,7 +127,15 @@ def _order(item: FeedItem) -> tuple[bool, datetime, str]:
 
 def _when(stamp: str) -> datetime | None:
     """An entry's timestamp as an aware datetime, or None when it has none that can be read."""
-    return parse_iso(stamp)
+    when = parse_iso(stamp)
+    if when is None:
+        # parse_iso also gives None for a time UTC can't hold (year 9999 and a negative offset). It is still a
+        # date, and aware datetimes compare without converting, so it keeps its place in the order.
+        try:
+            when = datetime.fromisoformat(stamp)
+        except ValueError:
+            return None
+    return when
 
 
 def _text(node: ET.Element, path: str) -> str:

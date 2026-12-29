@@ -430,6 +430,24 @@ def _collect_release(store: Store, http: Http, project: str, version: str, uploa
     return PollEvent("collect", project, version, detail="kept for the next digest")
 
 
+_DIGEST_BUILDING = "__building__"
+
+
+def _digest_incomplete(store: Store, settings, publishers: list[Publisher], row) -> bool:
+    """True when a digest row was left unfinished (e.g. process killed mid-build)."""
+    if row["error"] == _DIGEST_BUILDING:
+        return True
+    if row["site_hash"] or row["error"]:
+        return False
+    included = [r for r in store.releases(digest_id=row["id"]) if not r["excluded"]]
+    if not included:
+        return False
+    if store.list_drafts(post_key=f"digest:{row['period_from']}"):
+        return False
+    targets = [p for p in publishers if not settings.platforms or p.id in settings.platforms]
+    return any(p.wants([r["project"]]) for p in targets for r in included)
+
+
 def close_digests(
     config: Config, store: Store, publishers: list[Publisher], *, now: datetime | None = None
 ) -> list[PollEvent]:
@@ -440,12 +458,18 @@ def close_digests(
     if settings is None:
         return []
     now = now or datetime.now(UTC)
-    done = {row["period_from"] for row in store.digests()}
+    existing = {row["period_from"]: row for row in store.digests()}
     events: list[PollEvent] = []
     for window in closed_windows(settings, now):
-        if window.start.isoformat() in done:
+        key = window.start.isoformat()
+        row = existing.get(key)
+        if row is not None and not _digest_incomplete(store, settings, publishers, row):
             continue
-        digest_id = store.create_digest(window.start.isoformat(), window.period_to.isoformat(), window.closes_at)
+        if row is None:
+            digest_id = store.create_digest(key, window.period_to.isoformat(), window.closes_at)
+        else:
+            digest_id = int(row["id"])
+        store.update_digest(digest_id, error=_DIGEST_BUILDING)
         from argus_herald.drafting import configured_backend
         from argus_herald.http import HttpClient
 
@@ -461,9 +485,13 @@ def close_digests(
         except Exception as exc:
             # A digest that failed to build would otherwise count as done and never be retried.
             log.warning("The digest for %s failed to build", window.start, exc_info=True)
-            store.drop_digest(digest_id)
+            if not store.list_drafts(post_key=f"digest:{key}"):
+                store.drop_digest(digest_id)
             events.append(PollEvent("error", f"digest {window.start}", str(window.period_to), detail=str(exc)))
             continue
+        current_digest = store.digest(digest_id)
+        if current_digest is not None and current_digest["error"] == _DIGEST_BUILDING:
+            store.update_digest(digest_id, error=None)
         if warning:
             status = f"{status}; {warning}"
         events.append(
@@ -742,9 +770,24 @@ def approve(
     if problems:
         raise ReviewError("; ".join(problems))
     enforce_gate(store, gate, draft)
-    updated = store.transition(draft_id, (PENDING,), APPROVED, note=note, error=None)
+    updated = store.transition(
+        draft_id,
+        (PENDING,),
+        APPROVED,
+        expect={
+            "title": draft.title,
+            "body": draft.body,
+            "reply": draft.reply,
+            "updated_at": draft.updated_at,
+        },
+        note=note,
+        error=None,
+    )
     if updated is None:
-        raise ReviewError(f"Draft {draft_id} is {draft.status} and cannot be approved")
+        current = store.get(draft_id) or draft
+        if current.status == PENDING:
+            raise ReviewError(f"Draft {draft_id} changed while being approved; review the updated text first")
+        raise ReviewError(f"Draft {draft_id} is {current.status} and cannot be approved")
     if schedule and publisher.schedule is not None:
         from argus_herald.schedule import choose, iso
 
@@ -821,10 +864,13 @@ def publish_draft(
     gate: Gate,
     dry_run: bool = False,
     retry_unknown: bool = False,
+    due_at: str | None = None,
 ) -> PublishResult:
     """Publish an approved draft. A draft whose last attempt may have posted (it failed in a way that
     doesn't say nothing went out, or a run died holding its claim) is published again only with
-    retry_unknown: a person has looked and the post isn't there. Without it, it could go out twice."""
+    retry_unknown: a person has looked and the post isn't there. Without it, it could go out twice.
+    due_at is the scheduled time the watcher is publishing it for: a draft no longer approved
+    for that time is refused."""
     if draft.status not in (APPROVED, FAILED, PUBLISHING):
         raise ReviewError(f"Draft {draft.id} is {draft.status}. Approve it before publishing.")
     # Checked again here: the deny-list or config may have changed since approval.
@@ -850,9 +896,10 @@ def publish_draft(
     # Claim only the row that was checked: if another run tried and failed since this snapshot was
     # read (for instance while publish_due works through its list), the draft's error may now say
     # the post could be out, and claiming FAILED from an APPROVED snapshot would post it twice.
-    locked = store.transition(
-        draft.id, (draft.status,), PUBLISHING, expect={"updated_at": draft.updated_at}, error=None
-    )
+    sources, expect = (draft.status,), {"updated_at": draft.updated_at}
+    if due_at is not None:
+        sources, expect = (APPROVED,), {**expect, "publish_at": due_at}
+    locked = store.transition(draft.id, sources, PUBLISHING, expect=expect, error=None)
     if locked is None:
         raise ReviewError(f"Draft {draft.id} changed before it could be published")
     # Only the run holding the claim records the result.
