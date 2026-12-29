@@ -115,3 +115,19 @@ def test_add_release_reads_twin_inside_an_immediate_transaction(tmp_path):
     assert len(store.releases()) == 1
     store.close()
 
+
+def test_refresh_text_respects_set_note_and_preserves_omitted_note(tmp_path):
+    store = Store(tmp_path / "s.sqlite")
+    draft_id, _ = store.add_draft(
+        project="argus-atlas", version="0.1.0", platform="twitter", title="", body="old", link="l"
+    )
+    before = store.get(draft_id)
+    store.set_note(draft_id, "reviewer note")
+    # A refresh with expect captured before set_note must not overwrite the new note.
+    assert store.refresh_text(draft_id, "", "new", expect=before) is False
+    assert store.get(draft_id).note == "reviewer note"
+    # Omitting note leaves the existing note intact.
+    assert store.refresh_text(draft_id, "", "new", expect=store.get(draft_id)) is True
+    assert store.get(draft_id).body == "new"
+    assert store.get(draft_id).note == "reviewer note"
+    store.close()
