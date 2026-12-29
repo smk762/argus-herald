@@ -151,7 +151,7 @@
     {% if summary %}
     <div class="scroll"><table>
       <thead><tr><th>Week of</th><th>Platform</th><th class="n">Posts</th><th class="n">Engagement</th><th class="n">Referrer uniques</th><th class="n">Follower change</th></tr></thead>
-      <tbody>{% for r in summary|reverse %}<tr><td>{{ r.week.isoformat() }}</td><td><span class="key key-dot s{{ platform_slot(r.platform) }}"></span>{{ platform_label(r.platform) }}</td><td class="n">{{ r.posts }}</td><td class="n">{% if r.engaged_posts %}{{ num(r.engagement) }}{% else %}<span class="quiet">–</span>{% endif %}</td><td class="n">{{ delta(r.referrers) if r.referrers else "–" }}</td><td class="n">{{ delta(r.followers) }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for r in summary|reverse %}<tr><td>{{ r.week.isoformat() }}</td><td><span class="key key-dot s{{ platform_slot(r.platform) }}"></span>{{ platform_label(r.platform) }}</td><td class="n">{{ r.posts }}</td><td class="n">{% if r.engaged_posts %}{{ num(r.engagement) }}{% else %}<span class="quiet">–</span>{% endif %}</td><td class="n">{{ delta(r.referrers) }}</td><td class="n">{{ delta(r.followers) }}</td></tr>{% endfor %}</tbody>
     </table></div>
     {% else %}
     <p class="quiet">Nothing to summarise in this range yet.</p>

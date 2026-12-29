@@ -551,7 +551,7 @@ def platform_summary(conn, items: list[Broadcast], f: Filters) -> list[dict]:
                 "posts": 0,
                 "engagement": 0,
                 "engaged_posts": 0,
-                "referrers": 0.0,
+                "referrers": None,
                 "followers": None,
             },
         )
@@ -560,8 +560,9 @@ def platform_summary(conn, items: list[Broadcast], f: Filters) -> list[dict]:
         if score is not None:
             row["engagement"] += score
             row["engaged_posts"] += 1
-        if b.deltas.get("referrers") and not b.overlap:
-            row["referrers"] += b.deltas["referrers"]
+        change = b.deltas.get("referrers")
+        if change is not None and not b.overlap:
+            row["referrers"] = (row["referrers"] or 0.0) + change
     audience = followers(conn, Filters(days=f.days + 7, project="", end=f.end))
     dates = Filters(days=f.days + 7, project="", end=f.end).dates()
     for platform, values in audience.items():
@@ -581,7 +582,7 @@ def platform_summary(conn, items: list[Broadcast], f: Filters) -> list[dict]:
                     "posts": 0,
                     "engagement": 0,
                     "engaged_posts": 0,
-                    "referrers": 0.0,
+                    "referrers": None,
                     "followers": None,
                 },
             )

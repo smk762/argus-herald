@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ARGUS_HERALD_LLM_MODEL` is still the default when a task has no model of its own.
 - A post report argus-mint keeps answering with an unexpected status (a 400 or 500, say) no longer holds up the
   reports queued after it. It stays queued and is tried again on the next poll.
+- "Platforms by week" on the dashboard shows a referrer change of zero as `+0`. A week with no measurement shows
+  a dash, and an empty field in the CSV, which used to say 0.
 
 ### Changed
 
