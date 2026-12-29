@@ -130,3 +130,34 @@ def test_a_tag_must_be_on_the_release_branch(clone: Path, tag: str, publishes: b
     done = _run_step(steps[gate]["run"], clone, GITHUB_REF_NAME=tag, GITHUB_SHA=sha)
     assert (done.returncode == 0) is publishes, done.stdout + done.stderr
     assert ("Nothing is published" in done.stdout) is not publishes
+
+
+def _dispatch(repo: Path) -> dict[str, str]:
+    """What the release-tag job outputs on a cortex-released dispatch."""
+    steps = yaml.safe_load(RELEASE.read_text())["jobs"]["release-tag"]["steps"]
+    [script] = [step["run"] for step in steps if step.get("id") == "tag"]
+    output = repo.parent / "output"
+    output.write_text("")
+    env = {"GITHUB_EVENT_NAME": "repository_dispatch", "GITHUB_OUTPUT": str(output), "CORTEX_VERSION": "1.2.3"}
+    done = _run_step(script, repo, **env)
+    assert done.returncode == 0, done.stderr
+    return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+
+def test_a_cortex_dispatch_only_rebuilds_a_release_that_is_on_main(clone: Path) -> None:
+    """The newest tags are final but unmerged: the push path refuses them, so `latest` must not move to them."""
+    assert _dispatch(clone) == {"tag": "v1.0.0", "sha": _git(clone, "rev-parse", "v1.0.0"), "final": "true"}
+    _git(clone, "push", "-q", "origin", "unmerged:main")
+    commit = _git(clone, "rev-parse", "v9.0.0^{commit}")  # the commit, not the annotated tag's own id
+    assert _dispatch(clone) == {"tag": "v9.0.0", "sha": commit, "final": "true"}
+
+
+def test_a_cortex_dispatch_builds_nothing_when_no_release_is_on_main(clone: Path) -> None:
+    _git(clone, "push", "-q", "origin", ":refs/tags/v1.0.0")
+    assert _dispatch(clone) == {}
+
+
+def test_the_dispatch_checkout_has_the_history_the_check_needs() -> None:
+    steps = yaml.safe_load(RELEASE.read_text())["jobs"]["release-tag"]["steps"]
+    [checkout] = [step for step in steps if step.get("uses", "").startswith("actions/checkout@")]
+    assert checkout["with"]["fetch-depth"] == 0
