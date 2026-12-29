@@ -367,30 +367,33 @@ class Store:
         """Record a release for the digest. A version on both PyPI and GitHub is kept once, under
         pypi, with the GitHub notes. Returns True only when a new row was added, not when a twin was merged."""
         other = "github" if source == "pypi" else "pypi" if source == "github" else None
-        twin = self.release(project, version, other) if other else None
-        if twin is not None and source == "github":
-            if notes.strip():
-                self.conn.execute("UPDATE releases SET notes = ? WHERE id = ?", (notes, twin["id"]))
-            return False
-        if twin is not None and source == "pypi":
-            if twin["digest_id"] is not None:
-                return False  # already announced as a GitHub release in a closed digest
-            notes = twin["notes"] if twin["notes"].strip() else notes
-            released_at = min(released_at or twin["released_at"], twin["released_at"])
-            # One statement turns the GitHub row into the PyPI one: nothing is lost if the process
-            # stops here, and what a person set on it (excluded) stays.
-            self.conn.execute(
-                "UPDATE OR IGNORE releases SET source = ?, released_at = ?, summary = ?, notes = ?, url = ? "
-                "WHERE id = ?",
-                (source, released_at, summary, notes, url, twin["id"]),
+        with self.transaction(immediate=True):
+            twin = self.release(project, version, other) if other else None
+            if twin is not None and source == "github":
+                if twin["digest_id"] is not None:
+                    return False  # already announced in a closed digest
+                if notes.strip():
+                    self.conn.execute("UPDATE releases SET notes = ? WHERE id = ?", (notes, twin["id"]))
+                return False
+            if twin is not None and source == "pypi":
+                if twin["digest_id"] is not None:
+                    return False  # already announced as a GitHub release in a closed digest
+                notes = twin["notes"] if twin["notes"].strip() else notes
+                released_at = min(released_at or twin["released_at"], twin["released_at"])
+                # One statement turns the GitHub row into the PyPI one: nothing is lost if the process
+                # stops here, and what a person set on it (excluded) stays.
+                self.conn.execute(
+                    "UPDATE OR IGNORE releases SET source = ?, released_at = ?, summary = ?, notes = ?, url = ? "
+                    "WHERE id = ?",
+                    (source, released_at, summary, notes, url, twin["id"]),
+                )
+                return False  # the same row under its PyPI source, not a new one
+            cur = self.conn.execute(
+                "INSERT OR IGNORE INTO releases (source, project, version, released_at, seen_at, summary, notes, url) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (source, project, version, released_at or utc_now_iso(), utc_now_iso(), summary, notes, url),
             )
-            return False  # the same row under its PyPI source, not a new one
-        cur = self.conn.execute(
-            "INSERT OR IGNORE INTO releases (source, project, version, released_at, seen_at, summary, notes, url) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (source, project, version, released_at or utc_now_iso(), utc_now_iso(), summary, notes, url),
-        )
-        return bool(cur.rowcount)
+            return bool(cur.rowcount)
 
     def releases(self, *, digest_id: int | None = None, open_only: bool = False) -> list[sqlite3.Row]:
         """Releases of one digest, or those not in any digest yet (open_only), oldest first."""
