@@ -81,6 +81,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cloudflare site traffic for a week that reaches the query's 5000-row limit is fetched a day at a time;
   a single day still at the limit is named in the summary as undercounted.
 
+**Upgrading:** `pip install -U argus-herald`, which also needs argus-cortex 0.23 (`>=0.23.0,<0.24`). If your
+deny-list is empty or holds only blank lines and comments, add at least one term: approve and publish are refused
+until it has one. An existing `.env` keeps working. If you make a new one with `argus-herald init`, uncomment
+`ARGUS_HERALD_UI_URL` in it to keep the review link in notifications.
+
 ## [0.6.0] - 2026-12-18
 
 ### Added
