@@ -43,17 +43,21 @@ CREDENTIALS = {
 
 
 def _literal_reads(source: str) -> list[str]:
-    """Upper-case names read by literal: x.get("NAME"), x["NAME"], getenv("NAME")."""
+    """Upper-case names read by literal: x.get("NAME"), x["NAME"], getenv("NAME"). Not x["NAME"] = ... or del."""
     names = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Call) and node.args:
             called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
             key = node.args[0] if called in {"get", "getenv", "pop", "setdefault"} else None
         else:
-            key = node.slice if isinstance(node, ast.Subscript) else None
+            key = node.slice if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) else None
         if isinstance(key, ast.Constant) and isinstance(key.value, str) and key.value.isupper():
             names.append(key.value)
     return names
+
+
+def test_setting_or_deleting_a_variable_is_not_a_read() -> None:
+    assert _literal_reads('env["A_B"] = env["C_D"]\ndel env["E_F"]') == ["C_D"]
 
 
 def test_no_variable_is_read_by_a_name_that_is_not_declared() -> None:
