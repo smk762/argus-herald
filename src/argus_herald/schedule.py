@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from argus_herald.config import Schedule
-from argus_herald.models import Draft
+from argus_herald.models import APPROVED, FAILED, Draft
 from argus_herald.store import Store
 
 log = logging.getLogger(__name__)
@@ -104,23 +104,28 @@ class DueResult:
 def publish_due(
     store: Store, publishers: dict, schedules: dict[str, Schedule], env, http, gate, now: datetime
 ) -> list[DueResult]:
-    """Publish or hand off every approved draft whose time has come."""
+    """Publish or hand off every approved draft whose time has come. A person can move a draft while the ones
+    before it are being sent, so each is read again at its turn and claimed only at the time it was due."""
     from argus_herald.http import HttpError
     from argus_herald.workflow import ReviewError, publish_draft
 
     results: list[DueResult] = []
-    for draft in store.due(iso(now + timedelta(seconds=59))):
+    for listed in store.due(iso(now + timedelta(seconds=59))):
+        draft = _unmoved(store, listed)
+        if draft is None:
+            results.extend(_failed_meanwhile(store, listed))
+            continue
         schedule = schedules.get(draft.platform)
         grace = timedelta(hours=schedule.grace_hours if schedule else 6)
         when = parse(draft.publish_at)
         if now - when > grace:
-            store.set_publish_at(draft.id, None)
             prefix = _not_sent(draft, "")
             known = (draft.error or "").startswith(prefix)  # the watcher ran, and this is what stopped it
             why = draft.error[len(prefix) :] if known else "the watcher wasn't running"
             missed = f"Missed its slot at {_slot(when)} ({why}). Pick a new time or publish now."
-            store.set_schedule_error(draft.id, missed)
-            results.append(DueResult("missed", draft, missed))
+            at_slot = {"publish_at": draft.publish_at}
+            if store.transition(draft.id, (APPROVED,), APPROVED, expect=at_slot, publish_at=None, error=missed):
+                results.append(DueResult("missed", draft, missed))
             continue
         publisher = publishers.get(draft.platform)
         if publisher is None:
@@ -130,9 +135,12 @@ def publish_due(
             results.append(_still_due(store, draft, "privacy gate unavailable; nothing is published without it"))
             continue
         try:
-            result = publish_draft(store, publisher, draft, env, http, gate=gate)
+            result = publish_draft(store, publisher, draft, env, http, gate=gate, due_at=draft.publish_at)
         except ReviewError as exc:  # refused before anything was sent (the gate, its media): still approved
-            results.append(_still_due(store, draft, str(exc)))
+            if _unmoved(store, draft):
+                results.append(_still_due(store, draft, str(exc)))
+            else:
+                results.extend(_failed_meanwhile(store, draft))
             continue
         except (OSError, ValueError, HttpError) as exc:
             results.append(DueResult("failed", draft, str(exc)))
@@ -143,6 +151,23 @@ def publish_due(
             continue
         results.append(DueResult("handed_off" if result.handed_off else "published", draft, result.detail))
     return results
+
+
+def _unmoved(store: Store, draft: Draft) -> Draft | None:
+    """The draft as it is now, or None when it is no longer approved for the time it was read with."""
+    current = store.get(draft.id)
+    if current is None or current.status != APPROVED or current.publish_at != draft.publish_at:
+        return None
+    return current
+
+
+def _failed_meanwhile(store: Store, draft: Draft) -> list[DueResult]:
+    """A due draft that another run tried and failed to publish during this pass is reported, not sent again:
+    its post may be out. One a person moved is not reported."""
+    current = store.get(draft.id)
+    if current is None or current.status != FAILED:
+        return []
+    return [DueResult("failed", current, current.error or "failed in another run")]
 
 
 def _slot(when: datetime) -> str:
