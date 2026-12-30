@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A publish that finishes after its draft was claimed by another run, edited or rejected no longer marks that draft
+  published or clears its error. The post is kept separately, and the same text is not posted again unless a person
+  says it isn't out.
 - Unscheduling or postponing a due draft while the watcher is still sending the ones before it now holds: the
   draft is no longer posted anyway, or its new time cleared as missed.
 - `drafting.models` picks the model for that task. A headline can use a different model from a digest;

@@ -839,6 +839,15 @@ def test_a_publish_that_may_be_out_asks_before_publishing_again(tmp_path, monkey
     assert asked == [False, True]
 
 
+def test_a_draft_whose_text_already_went_out_asks_before_publishing_again(tmp_path):
+    app, config = _app(tmp_path)
+    store = Store(config.store_path)
+    store.conn.execute("UPDATE drafts SET status = 'failed' WHERE id = 1")
+    store.add_unrecorded_post(store.get(1), "https://x.com/dragonhound3/status/1")
+    store.close()
+    assert 'name="retry_unknown" value="1"' in TestClient(app).get("/drafts/1").text
+
+
 def test_a_link_that_is_not_http_is_never_rendered_as_an_href(tmp_path):
     """A feed or GitHub item's link reaches the draft as data. A "javascript:" link must not become a
     clickable href in the review UI, on the draft page or in the queue."""

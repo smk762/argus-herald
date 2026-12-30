@@ -150,6 +150,17 @@ CREATE TABLE IF NOT EXISTS mint_reports (
     refused INTEGER NOT NULL DEFAULT 0,
     error TEXT NOT NULL DEFAULT ''
 );
+-- Posts that went out but couldn't be recorded on their draft: it had been claimed again, edited or
+-- rejected by then. title, body and reply are what was posted, so the same text isn't posted again.
+CREATE TABLE IF NOT EXISTS unrecorded_posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
+    external_id TEXT,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    reply TEXT NOT NULL,
+    at TEXT NOT NULL
+);
 """
 
 # One row per draft. `post_key` ties the per-platform drafts of one piece of content together:
@@ -686,6 +697,22 @@ class Store:
             "UPDATE mint_reports SET reported_at = ?, refused = ?, error = ? WHERE draft_id = ?",
             (utc_now_iso() if reported else "", int(refused), error[:500], draft_id),
         )
+
+    def add_unrecorded_post(self, posted: Draft, external_id: str | None) -> None:
+        """Keep a post its draft couldn't take. *posted* is the draft as it was sent."""
+        self.conn.execute(
+            "INSERT INTO unrecorded_posts (draft_id, external_id, title, body, reply, at) VALUES (?, ?, ?, ?, ?, ?)",
+            (posted.id, external_id, posted.title, posted.body, posted.reply, utc_now_iso()),
+        )
+
+    def unrecorded_post(self, draft: Draft) -> dict | None:
+        """The newest unrecorded post of the draft's current text, if there is one."""
+        row = self.conn.execute(
+            "SELECT * FROM unrecorded_posts WHERE draft_id = ? AND title = ? AND body = ? AND reply = ? "
+            "ORDER BY id DESC LIMIT 1",
+            (draft.id, draft.title, draft.body, draft.reply),
+        ).fetchone()
+        return dict(row) if row else None
 
     def get(self, draft_id: int) -> Draft | None:
         row = self.conn.execute("SELECT * FROM drafts WHERE id = ?", (draft_id,)).fetchone()

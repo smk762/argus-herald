@@ -27,7 +27,6 @@ from argus_herald.models import (
     POST_KINDS,
     PUBLISHED,
     PUBLISHING,
-    REJECTED,
     Draft,
     Post,
     PublishResult,
@@ -893,6 +892,13 @@ def publish_draft(
             "if it is out, reject this draft; if it isn't, publish again with retry_unknown "
             '(argus-herald publish --retry-unknown, or tick "It isn\'t out" in the review UI).'
         )
+    posted = None if retry_unknown else store.unrecorded_post(draft)
+    if posted is not None:
+        raise ReviewError(
+            f"Draft {draft.id}'s text already went out on {draft.platform} ({posted['external_id'] or 'no post id'}) "
+            "from a run that had lost its claim. Reject this draft, or if that post isn't there, publish again "
+            'with retry_unknown (argus-herald publish --retry-unknown, or tick "It isn\'t out" in the review UI).'
+        )
     # Claim only the row that was checked: if another run tried and failed since this snapshot was
     # read (for instance while publish_due works through its list), the draft's error may now say
     # the post could be out, and claiming FAILED from an APPROVED snapshot would post it twice.
@@ -920,20 +926,8 @@ def publish_draft(
         note=result.detail if result.handed_off else locked.note,
     )
     if done is None and not result.handed_off:
-        # The post is out but the draft moved on meanwhile (another run failed or took over the claim,
-        # or a person rejected it). The post is still recorded, or it would look unpublished and be
-        # posted again; only a draft that already holds a result of its own is left alone.
-        done = store.transition(
-            draft.id,
-            (PENDING, APPROVED, FAILED, PUBLISHING, REJECTED),
-            PUBLISHED,
-            external_id=result.external_id,
-            error=None,
-        )
-        if done is not None:
-            log.warning("Draft %s changed while it was being published; recorded its post anyway", draft.id)
+        done = _record_late(store, locked, result)
     if done is None:
-        # Nothing could be recorded; keep the post's id in the log so it isn't lost.
         log.error(
             "Draft %s went out (%s) but changed while it was being published, so it wasn't marked %s",
             draft.id,
@@ -943,6 +937,26 @@ def publish_draft(
     elif not result.handed_off:
         _queue_mint_report(store, draft.id)
     return result
+
+
+def _record_late(store: Store, sent: Draft, result: PublishResult) -> Draft | None:
+    """Record a post whose run lost its claim while sending *sent*. The draft is marked published only if
+    it still has the text that went out and no one is publishing it or has rejected it; an error another
+    attempt left stays. Otherwise the draft is left alone, and the post is kept in unrecorded_posts so
+    publish_draft won't send the same text again unasked."""
+    with store.transaction(immediate=True):
+        done = store.transition(
+            sent.id,
+            (PENDING, APPROVED, FAILED),
+            PUBLISHED,
+            expect={"title": sent.title, "body": sent.body, "reply": sent.reply},
+            external_id=result.external_id,
+        )
+        if done is None:
+            store.add_unrecorded_post(sent, result.external_id)
+    if done is not None:
+        log.warning("Draft %s changed while it was being published; recorded its post anyway", sent.id)
+    return done
 
 
 def outcome_unknown(publisher: Publisher, draft: Draft) -> bool:

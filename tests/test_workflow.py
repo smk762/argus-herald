@@ -532,6 +532,100 @@ def test_a_post_that_went_out_while_the_draft_changed_is_still_recorded(tmp_path
     store.close()
 
 
+def _publish_while(store, http, draft, change):
+    """Publish the draft; *change* runs while the post is being sent, after the run's claim went stale."""
+    from argus_herald.models import PublishResult
+    from argus_herald.workflow import STALE_PUBLISH
+
+    class Slow(TwitterPublisher):
+        def publish(self, locked, env, http):
+            died = (datetime.now(UTC) - STALE_PUBLISH - timedelta(minutes=1)).isoformat()
+            store.conn.execute("UPDATE drafts SET updated_at = ? WHERE id = ?", (died, locked.id))
+            change()
+            return PublishResult(external_id="https://x.com/dragonhound3/status/1", detail="posted")
+
+    publish_draft(store, Slow("api"), store.get(draft.id), {}, http, gate=load_gate({}))
+
+
+def test_a_late_result_leaves_a_newer_claim_alone_and_its_text_is_not_posted_again(tmp_path):
+    from argus_herald.models import FAILED, PUBLISHING, PublishResult
+
+    store, http, draft = _approved_twitter(tmp_path)
+    posts = []
+
+    class Api(TwitterPublisher):
+        def publish(self, locked, env, http):
+            posts.append(locked.id)
+            return PublishResult(external_id="https://x.com/dragonhound3/status/2", detail="posted")
+
+    def take_over():
+        assert store.transition(draft.id, (PUBLISHING,), PUBLISHING) is not None
+        # A takeover comes minutes after the first claim, so its stamp differs (stamps are whole seconds).
+        later = (datetime.now(UTC) + timedelta(minutes=11)).isoformat()
+        store.conn.execute("UPDATE drafts SET updated_at = ? WHERE id = ?", (later, draft.id))
+
+    _publish_while(store, http, draft, take_over)
+    claimed = store.get(draft.id)
+    assert (claimed.status, claimed.external_id) == (PUBLISHING, None)
+    # X refuses the newer run, which on its own would make a plain retry safe.
+    store.transition(draft.id, (PUBLISHING,), FAILED, error="HTTP 401")
+    with pytest.raises(ReviewError, match="already went out .*status/1"):
+        publish_draft(store, Api("api"), store.get(draft.id), {}, http, gate=load_gate({}))
+    assert posts == []
+    # A person looked and it isn't there.
+    publish_draft(store, Api("api"), store.get(draft.id), {}, http, gate=load_gate({}), retry_unknown=True)
+    assert posts == [draft.id] and store.get(draft.id).status == PUBLISHED
+    store.close()
+
+
+def test_a_late_result_does_not_mark_a_reapproved_new_text_published(tmp_path):
+    from argus_herald.models import FAILED, PUBLISHING, PublishResult
+    from argus_herald.workflow import edit_draft
+
+    store, http, draft = _approved_twitter(tmp_path)
+    gate = load_gate({})
+    posts = []
+
+    class Api(TwitterPublisher):
+        def publish(self, locked, env, http):
+            posts.append(locked.body)
+            return PublishResult(external_id="https://x.com/dragonhound3/status/2", detail="posted")
+
+    def fail_edit_approve():
+        store.transition(draft.id, (PUBLISHING,), FAILED, error="another run")
+        edit_draft(store, TwitterPublisher(), draft.id, draft.title, "new text")
+        approve(store, TwitterPublisher(), draft.id, None, gate=gate)
+
+    _publish_while(store, http, draft, fail_edit_approve)
+    current = store.get(draft.id)
+    assert (current.status, current.external_id, current.body) == (APPROVED, None, "new text")
+    publish_draft(store, Api("api"), current, {}, http, gate=gate)
+    assert posts == ["new text"]
+    assert store.get(draft.id).external_id == "https://x.com/dragonhound3/status/2"
+    store.close()
+
+
+def test_a_late_result_leaves_a_rejected_draft_rejected(tmp_path):
+    store, http, draft = _approved_twitter(tmp_path)
+    _publish_while(store, http, draft, lambda: reject(store, draft.id, "the run died"))
+    rejected = store.get(draft.id)
+    assert (rejected.status, rejected.note, rejected.external_id) == ("rejected", "the run died", None)
+    assert store.unrecorded_post(rejected)["external_id"] == "https://x.com/dragonhound3/status/1"
+    store.close()
+
+
+def test_a_late_result_keeps_the_error_of_another_attempt(tmp_path):
+    from argus_herald.models import FAILED, PUBLISHING
+
+    store, http, draft = _approved_twitter(tmp_path)
+    error = "HTTP 503 (the post may have gone out anyway)"
+    _publish_while(store, http, draft, lambda: store.transition(draft.id, (PUBLISHING,), FAILED, error=error))
+    recorded = store.get(draft.id)
+    assert (recorded.status, recorded.error) == (PUBLISHED, error)
+    assert recorded.external_id == "https://x.com/dragonhound3/status/1"
+    store.close()
+
+
 def test_a_result_is_not_written_over_another_runs_result(tmp_path):
     from argus_herald.models import PUBLISHING, PublishResult
 
