@@ -146,7 +146,7 @@ def _dispatch(repo: Path) -> dict[str, str]:
 
 def test_a_cortex_dispatch_only_rebuilds_a_release_that_is_on_main(clone: Path) -> None:
     """The newest tags are final but unmerged: the push path refuses them, so `latest` must not move to them."""
-    assert _dispatch(clone) == {"tag": "v1.0.0", "sha": _git(clone, "rev-parse", "v1.0.0"), "final": "true"}
+    assert _dispatch(clone) == {"tag": "v1.0.0", "sha": _git(clone, "rev-parse", "v1.0.0^{commit}"), "final": "true"}
     _git(clone, "push", "-q", "origin", "unmerged:main")
     commit = _git(clone, "rev-parse", "v9.0.0^{commit}")  # the commit, not the annotated tag's own id
     assert _dispatch(clone) == {"tag": "v9.0.0", "sha": commit, "final": "true"}
