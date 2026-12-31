@@ -931,28 +931,36 @@ def publish_draft(
         error=None,
         note=result.detail if result.handed_off else locked.note,
     )
-    if done is None and not result.handed_off:
-        # The post is out but the draft moved on meanwhile (another run failed or took over the claim,
-        # or a person rejected it). The post is still recorded, or it would look unpublished and be
-        # posted again; only a draft that already holds a result of its own is left alone.
+    if done is None:
+        # The post or handoff is out but the draft moved on meanwhile (another run failed or took over
+        # the claim, or a person rejected it). Record it anyway so it does not look unpublished and get
+        # sent again; only a draft that already holds a result of its own is left alone.
         done = store.transition(
             draft.id,
             (PENDING, APPROVED, FAILED, PUBLISHING, REJECTED),
-            PUBLISHED,
+            status,
             external_id=result.external_id,
             error=None,
+            note=result.detail if result.handed_off else locked.note,
         )
         if done is not None:
-            log.warning("Draft %s changed while it was being published; recorded its post anyway", draft.id)
+            log.warning("Draft %s changed while it was being published; recorded its %s anyway", draft.id, status)
     if done is None:
-        # Nothing could be recorded; keep the post's id in the log so it isn't lost.
+        # Nothing could be recorded; keep the post's id in the log so it isn't lost. If the row is
+        # already PUBLISHED or HANDED_OFF, another run recorded a result; otherwise fail so callers
+        # don't treat an unrecorded publish or handoff as persisted.
         log.error(
             "Draft %s went out (%s) but changed while it was being published, so it wasn't marked %s",
             draft.id,
             result.external_id or "no post id",
             status,
         )
-    elif not result.handed_off:
+        current = store.get(draft.id)
+        if current is None or current.status not in (PUBLISHED, HANDED_OFF):
+            raise ReviewError(
+                f"Draft {draft.id} went out ({result.external_id or 'no post id'}) but could not be marked {status}"
+            )
+    if not result.handed_off:
         _queue_mint_report(store, draft.id)
     return result
 

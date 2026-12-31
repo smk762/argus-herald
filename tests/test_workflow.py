@@ -937,6 +937,7 @@ def test_close_digests_recovers_digest_row_left_by_interrupted_build(tmp_path):
     assert store.digest(1)["error"] is None
     store.close()
 
+
 def test_close_digests_store_failure_records_error_and_continues_remaining_windows(tmp_path):
     from datetime import date
 
@@ -987,6 +988,7 @@ def test_close_digests_store_failure_records_error_and_continues_remaining_windo
     assert len(store.list_drafts(post_key="digest:2026-11-23")) == 1
     store.close()
 
+
 def test_publish_draft_with_due_at_rejects_failed_draft_clearly(tmp_path):
     from argus_herald.models import FAILED
 
@@ -1008,3 +1010,49 @@ def test_publish_draft_with_due_at_rejects_failed_draft_clearly(tmp_path):
     assert store.get(draft_id).status == FAILED
     store.close()
 
+
+def test_publish_draft_records_handoff_when_claim_was_lost_and_fails_if_unrecordable(tmp_path):
+    from argus_herald.models import PUBLISHING, REJECTED, PublishResult
+
+    store = Store(tmp_path / "state.sqlite")
+    draft_id, _ = store.add_draft(
+        project="argus-atlas",
+        version="0.2.0",
+        platform="twitter",
+        title="",
+        body="argus-atlas 0.2.0 is out",
+        link="https://pypi.org/project/argus-atlas/0.2.0/",
+    )
+    store.transition(draft_id, (PENDING,), APPROVED)
+
+    class HandoffThatLosesClaim(TwitterPublisher):
+        def publish(self, draft, env, http):
+            # Another actor rejected the draft while the handoff was running.
+            store.transition(draft.id, (PUBLISHING,), REJECTED, note="stale")
+            return PublishResult(external_id=None, detail="opened intent", handed_off=True)
+
+    result = publish_draft(store, HandoffThatLosesClaim(), store.get(draft_id), {}, None, gate=load_gate({}))
+    assert result.handed_off is True
+    updated = store.get(draft_id)
+    assert updated.status == HANDED_OFF
+    assert updated.note == "opened intent"
+
+    # When even the recovery transition cannot persist (row gone), publish_draft must raise.
+    draft2_id, _ = store.add_draft(
+        project="argus-atlas",
+        version="0.3.0",
+        platform="twitter",
+        title="",
+        body="argus-atlas 0.3.0 is out",
+        link="https://pypi.org/project/argus-atlas/0.3.0/",
+    )
+    store.transition(draft2_id, (PENDING,), APPROVED)
+
+    class HandoffWhoseRowDisappears(TwitterPublisher):
+        def publish(self, draft, env, http):
+            store.conn.execute("DELETE FROM drafts WHERE id = ?", (draft.id,))
+            return PublishResult(external_id=None, detail="opened intent", handed_off=True)
+
+    with pytest.raises(ReviewError, match="could not be marked"):
+        publish_draft(store, HandoffWhoseRowDisappears(), store.get(draft2_id), {}, None, gate=load_gate({}))
+    store.close()
