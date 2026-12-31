@@ -936,3 +936,123 @@ def test_close_digests_recovers_digest_row_left_by_interrupted_build(tmp_path):
     assert len(store.list_drafts(post_key="digest:2026-11-16")) == 1
     assert store.digest(1)["error"] is None
     store.close()
+
+
+def test_close_digests_store_failure_records_error_and_continues_remaining_windows(tmp_path):
+    from datetime import date
+
+    from argus_herald.config import Config, DigestSettings
+    from argus_herald.workflow import close_digests
+
+    cfg = Config(
+        users=[],
+        projects=[],
+        ignore=[],
+        destinations={},
+        store_path=tmp_path / "state.sqlite",
+        digest=DigestSettings(anchor=date(2026, 11, 16), window_days=7),
+    )
+    store = Store(cfg.store_path)
+    store.add_release(
+        project="argus-atlas",
+        version="0.2.0",
+        released_at="2026-11-18T12:00:00+00:00",
+        summary="Atlas",
+        notes="Fixes",
+        url="https://pypi.org/project/argus-atlas/0.2.0/",
+    )
+    store.add_release(
+        project="argus-atlas",
+        version="0.3.0",
+        released_at="2026-11-25T12:00:00+00:00",
+        summary="Atlas 2",
+        notes="More fixes",
+        url="https://pypi.org/project/argus-atlas/0.3.0/",
+    )
+    real_update = store.update_digest
+    failed_once = False
+
+    def flaky_update(digest_id, **fields):
+        nonlocal failed_once
+        if not failed_once:
+            failed_once = True
+            raise RuntimeError("transient db error")
+        return real_update(digest_id, **fields)
+
+    store.update_digest = flaky_update
+    events = close_digests(cfg, store, [TwitterPublisher()], now=datetime(2026, 12, 1, tzinfo=UTC))
+    assert [e.kind for e in events] == ["error", "digest"]
+    assert "transient db error" in events[0].detail
+    # The failed window's empty digest row was dropped so a future poll retries it.
+    assert [d["period_from"] for d in store.digests()] == ["2026-11-23"]
+    assert len(store.list_drafts(post_key="digest:2026-11-23")) == 1
+    store.close()
+
+
+def test_publish_draft_with_due_at_rejects_failed_draft_clearly(tmp_path):
+    from argus_herald.models import FAILED
+
+    store = Store(tmp_path / "state.sqlite")
+    draft_id, _ = store.add_draft(
+        project="argus-atlas",
+        version="0.2.0",
+        platform="twitter",
+        title="",
+        body="argus-atlas 0.2.0 is out",
+        link="https://pypi.org/project/argus-atlas/0.2.0/",
+    )
+    due = "2026-11-20T12:00:00+00:00"
+    store.transition(draft_id, (PENDING,), APPROVED, publish_at=due)
+    store.transition(draft_id, (APPROVED,), FAILED, error="HTTP 400 refused")
+    draft = store.get(draft_id)
+    with pytest.raises(ReviewError, match="cannot be published on a schedule"):
+        publish_draft(store, TwitterPublisher(), draft, {}, None, gate=load_gate({}), due_at=due)
+    assert store.get(draft_id).status == FAILED
+    store.close()
+
+
+def test_publish_draft_records_handoff_when_claim_was_lost_and_fails_if_unrecordable(tmp_path):
+    from argus_herald.models import PUBLISHING, REJECTED, PublishResult
+
+    store = Store(tmp_path / "state.sqlite")
+    draft_id, _ = store.add_draft(
+        project="argus-atlas",
+        version="0.2.0",
+        platform="twitter",
+        title="",
+        body="argus-atlas 0.2.0 is out",
+        link="https://pypi.org/project/argus-atlas/0.2.0/",
+    )
+    store.transition(draft_id, (PENDING,), APPROVED)
+
+    class HandoffThatLosesClaim(TwitterPublisher):
+        def publish(self, draft, env, http):
+            # Another actor rejected the draft while the handoff was running.
+            store.transition(draft.id, (PUBLISHING,), REJECTED, note="stale")
+            return PublishResult(external_id=None, detail="opened intent", handed_off=True)
+
+    result = publish_draft(store, HandoffThatLosesClaim(), store.get(draft_id), {}, None, gate=load_gate({}))
+    assert result.handed_off is True
+    updated = store.get(draft_id)
+    assert updated.status == HANDED_OFF
+    assert updated.note == "opened intent"
+
+    # When even the recovery transition cannot persist (row gone), publish_draft must raise.
+    draft2_id, _ = store.add_draft(
+        project="argus-atlas",
+        version="0.3.0",
+        platform="twitter",
+        title="",
+        body="argus-atlas 0.3.0 is out",
+        link="https://pypi.org/project/argus-atlas/0.3.0/",
+    )
+    store.transition(draft2_id, (PENDING,), APPROVED)
+
+    class HandoffWhoseRowDisappears(TwitterPublisher):
+        def publish(self, draft, env, http):
+            store.conn.execute("DELETE FROM drafts WHERE id = ?", (draft.id,))
+            return PublishResult(external_id=None, detail="opened intent", handed_off=True)
+
+    with pytest.raises(ReviewError, match="could not be marked"):
+        publish_draft(store, HandoffWhoseRowDisappears(), store.get(draft2_id), {}, None, gate=load_gate({}))
+    store.close()
