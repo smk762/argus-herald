@@ -465,15 +465,14 @@ def close_digests(
         row = existing.get(key)
         if row is not None and not _digest_incomplete(store, settings, publishers, row):
             continue
-        if row is None:
-            digest_id = store.create_digest(key, window.period_to.isoformat(), window.closes_at)
-        else:
-            digest_id = int(row["id"])
-        store.update_digest(digest_id, error=_DIGEST_BUILDING)
         from argus_herald.drafting import configured_backend
         from argus_herald.http import HttpClient
 
+        digest_id: int | None = int(row["id"]) if row is not None else None
         try:
+            if digest_id is None:
+                digest_id = store.create_digest(key, window.period_to.isoformat(), window.closes_at)
+            store.update_digest(digest_id, error=_DIGEST_BUILDING)
             # Without a gate the drafts are still made (approve and publish refuse them until the gate
             # is back) but the site page isn't written; build_digest says so in its status.
             try:
@@ -485,8 +484,12 @@ def close_digests(
         except Exception as exc:
             # A digest that failed to build would otherwise count as done and never be retried.
             log.warning("The digest for %s failed to build", window.start, exc_info=True)
-            if not store.list_drafts(post_key=f"digest:{key}"):
-                store.drop_digest(digest_id)
+            if digest_id is not None:
+                try:
+                    if not store.list_drafts(post_key=f"digest:{key}"):
+                        store.drop_digest(digest_id)
+                except Exception:
+                    log.warning("Could not drop incomplete digest %s", digest_id, exc_info=True)
             events.append(PollEvent("error", f"digest {window.start}", str(window.period_to), detail=str(exc)))
             continue
         current_digest = store.digest(digest_id)

@@ -936,3 +936,54 @@ def test_close_digests_recovers_digest_row_left_by_interrupted_build(tmp_path):
     assert len(store.list_drafts(post_key="digest:2026-11-16")) == 1
     assert store.digest(1)["error"] is None
     store.close()
+
+def test_close_digests_store_failure_records_error_and_continues_remaining_windows(tmp_path):
+    from datetime import date
+
+    from argus_herald.config import Config, DigestSettings
+    from argus_herald.workflow import close_digests
+
+    cfg = Config(
+        users=[],
+        projects=[],
+        ignore=[],
+        destinations={},
+        store_path=tmp_path / "state.sqlite",
+        digest=DigestSettings(anchor=date(2026, 11, 16), window_days=7),
+    )
+    store = Store(cfg.store_path)
+    store.add_release(
+        project="argus-atlas",
+        version="0.2.0",
+        released_at="2026-11-18T12:00:00+00:00",
+        summary="Atlas",
+        notes="Fixes",
+        url="https://pypi.org/project/argus-atlas/0.2.0/",
+    )
+    store.add_release(
+        project="argus-atlas",
+        version="0.3.0",
+        released_at="2026-11-25T12:00:00+00:00",
+        summary="Atlas 2",
+        notes="More fixes",
+        url="https://pypi.org/project/argus-atlas/0.3.0/",
+    )
+    real_update = store.update_digest
+    failed_once = False
+
+    def flaky_update(digest_id, **fields):
+        nonlocal failed_once
+        if not failed_once:
+            failed_once = True
+            raise RuntimeError("transient db error")
+        return real_update(digest_id, **fields)
+
+    store.update_digest = flaky_update
+    events = close_digests(cfg, store, [TwitterPublisher()], now=datetime(2026, 12, 1, tzinfo=UTC))
+    assert [e.kind for e in events] == ["error", "digest"]
+    assert "transient db error" in events[0].detail
+    # The failed window's empty digest row was dropped so a future poll retries it.
+    assert [d["period_from"] for d in store.digests()] == ["2026-11-23"]
+    assert len(store.list_drafts(post_key="digest:2026-11-23")) == 1
+    store.close()
+
