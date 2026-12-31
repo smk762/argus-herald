@@ -615,3 +615,38 @@ def test_api_key_is_not_sent_over_plain_http_to_non_loopback_host(monkeypatch):
     with pytest.raises(DraftingError, match="plain http"):
         backend.generate("system", "prompt")
     assert seen == []
+
+
+def test_assisted_selects_scrubber_from_task_backend_not_base(tmp_path):
+    from argus_herald.digest import _assisted
+
+    class LocalBase(Backend):
+        name = "local"
+        remote = False
+
+        def __init__(self, remote_delegate):
+            super().__init__("local-model")
+            self.remote_delegate = remote_delegate
+
+        def for_task(self, task: str) -> Backend:
+            return self.remote_delegate if task == "headline" else self
+
+        def generate(self, system: str, prompt: str) -> str:
+            raise AssertionError("base backend should not be used for headline")
+
+    remote = RemoteModel("Clean update for users.")
+    gate = Gate(deny_terms=["zz-secret-codename"])
+    seen_facts = []
+
+    def request_for(scrub):
+        facts = scrub("Release fixes zz-secret-codename issue")
+        seen_facts.append(facts)
+        return Request("headline", facts)
+
+    rendered, drafted_by, note = _assisted(
+        LocalBase(remote), x(), "headline", request_for, "https://e.org", "sub", gate
+    )
+    assert rendered is not None and note is None
+    assert drafted_by == remote.label
+    assert seen_facts == ["Release fixes [name] issue"]
+    assert "zz-secret-codename" not in remote.calls[0][1]
