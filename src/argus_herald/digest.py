@@ -402,7 +402,7 @@ def _headline_facts(row: sqlite3.Row, scrub: Callable[[str], str] = str) -> str:
     return f"Release: {row['project']} {row['version']}\nSummary: {row['summary']}\nRelease notes:\n{notes}"
 
 
-def _assisted(backend, publisher: Publisher, request_for, link: str, subject: str, gate: Gate | None):
+def _assisted(backend, publisher: Publisher, task: str, request_for, link: str, subject: str, gate: Gate | None):
     """(rendered, drafted_by, note): the model's draft, or None with the reason it fell back.
     *request_for* builds the request with the scrub its facts must go through (see drafting.scrubber)."""
     from argus_herald.drafting import DraftingError, draft, scrubber
@@ -410,8 +410,8 @@ def _assisted(backend, publisher: Publisher, request_for, link: str, subject: st
     if backend is None:
         return None, "template", None
     try:
+        backend = backend.for_task(task)
         request = request_for(scrubber(backend, gate))
-        backend = backend.for_task(request.task)
         text = draft(backend, publisher, request, link, gate)
     except DraftingError as exc:
         return None, "template", f"Template used: {exc}"
@@ -428,7 +428,7 @@ def _digest_draft(store, window, mine, publisher, link, subject, backend, gate):
     def request_for(scrub: Callable[[str], str]) -> Request:
         return Request("digest", _digest_facts(store, window, mine, scrub), opening)
 
-    rendered, drafted_by, note = _assisted(backend, publisher, request_for, link, subject, gate)
+    rendered, drafted_by, note = _assisted(backend, publisher, "digest", request_for, link, subject, gate)
     if rendered is None:
         rendered = render_for(publisher, lambda n: social_text(window, mine, picks, n), link, subject)
     rendered, reply = publisher.shape(rendered, link)
@@ -525,7 +525,7 @@ def _headline_draft(row, publisher, backend, gate):
     def request_for(scrub: Callable[[str], str]) -> Request:
         return Request("headline", _headline_facts(row, scrub))
 
-    rendered, drafted_by, note = _assisted(backend, publisher, request_for, row["url"], subject, gate)
+    rendered, drafted_by, note = _assisted(backend, publisher, "headline", request_for, row["url"], subject, gate)
     if rendered is None:
         release = Release(
             project=row["project"],

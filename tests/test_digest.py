@@ -460,3 +460,41 @@ def _umask():
     mask = os.umask(0)
     os.umask(mask)
     return mask
+
+
+def test_assisted_scrubs_for_task_backend(tmp_path, gate):
+    from argus_herald.digest import _headline_draft
+
+    seen_facts = []
+
+    class _TaskRemoteBackend:
+        remote = True
+        label = "remote-task"
+
+        def for_task(self, task: str):
+            return self
+
+        def generate(self, system: str, prompt: str, **kwargs) -> str:
+            seen_facts.append(prompt)
+            return "Great release!"
+
+    class _LocalBaseBackend:
+        remote = False
+        label = "local-base"
+
+        def for_task(self, task: str):
+            return _TaskRemoteBackend()
+
+    row = {
+        "project": "argus-atlas",
+        "version": "1.0.0",
+        "summary": f"Fixes {DENY_TERM} leak",
+        "notes": f"Details about {DENY_TERM}",
+        "url": "https://example.org/release",
+    }
+    rendered, _reply, drafted_by, note = _headline_draft(row, TwitterPublisher(), _LocalBaseBackend(), gate)
+    assert note is None
+    assert drafted_by == "remote-task"
+    assert rendered is not None
+    assert seen_facts
+    assert DENY_TERM not in seen_facts[0]
