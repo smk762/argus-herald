@@ -418,3 +418,83 @@ def test_a_due_draft_that_failed_elsewhere_during_the_checks_is_not_sent_again(t
     assert [(r.draft.id, r.kind) for r in results] == [(draft_id, "failed")]  # reported, as a person must look
     assert sent == [] and store.get(draft_id).status == "failed"
     store.close()
+
+
+def _die_holding_claim(store, draft_id):
+    from argus_herald.models import PUBLISHING
+    from argus_herald.workflow import STALE_PUBLISH
+
+    assert store.transition(draft_id, ("approved",), PUBLISHING) is not None
+    died = (datetime.now(UTC) - STALE_PUBLISH - timedelta(minutes=1)).isoformat()
+    store.conn.execute("UPDATE drafts SET updated_at = ? WHERE id = ?", (died, draft_id))
+
+
+def test_publish_due_takes_over_a_stale_publishing_claim(tmp_path, gate):
+    """A run that died after claiming a due draft leaves it publishing. The next scheduled pass
+    hands it off; it does not stay stuck until someone publishes without due_at."""
+    from argus_herald.models import HANDED_OFF, PUBLISHING
+
+    store = Store(tmp_path / "s.sqlite")
+    draft_id = _due(store)
+    _die_holding_claim(store, draft_id)
+    assert store.get(draft_id).status == PUBLISHING
+    results = publish_due(store, {"twitter": TwitterPublisher()}, {}, {}, None, gate, NOW)
+    assert [(r.draft.id, r.kind) for r in results] == [(draft_id, "handed_off")]
+    assert store.get(draft_id).status == HANDED_OFF
+    store.close()
+
+
+def test_publish_due_does_not_repost_a_stale_api_claim(tmp_path, gate):
+    """Taking over a stale API claim would post twice. The scheduled path says so and leaves it."""
+    from argus_herald.models import PUBLISHING, PublishResult
+
+    store = Store(tmp_path / "s.sqlite")
+    draft_id = _due(store)
+    _die_holding_claim(store, draft_id)
+    posts = []
+
+    class Api(TwitterPublisher):
+        def publish(self, draft, env, http):
+            posts.append(draft.id)
+            return PublishResult(external_id="1", detail="Posted")
+
+    results = publish_due(store, {"twitter": Api("api")}, {}, {}, None, gate, NOW)
+    assert posts == [] and store.get(draft_id).status == PUBLISHING
+    assert results and "may have gone out" in results[0].detail and results[0].repeat is False
+    again = publish_due(store, {"twitter": Api("api")}, {}, {}, None, gate, NOW)
+    assert again[0].repeat is True and posts == []
+    store.close()
+
+
+def test_publish_due_leaves_a_live_publishing_claim_alone(tmp_path, gate):
+    from argus_herald.models import PUBLISHING
+
+    store = Store(tmp_path / "s.sqlite")
+    draft_id = _due(store)
+    assert store.transition(draft_id, ("approved",), PUBLISHING) is not None
+    results = publish_due(store, {"twitter": TwitterPublisher()}, {}, {}, None, gate, NOW)
+    assert results == [] and store.get(draft_id).status == PUBLISHING
+    store.close()
+
+
+def test_watcher_retries_a_stale_publishing_claim_when_nothing_else_is_scheduled(tmp_path, monkeypatch, gate):
+    """store.scheduled() is only approved rows, so the watcher's early return used to skip a draft
+    whose run died mid-publish."""
+    import types
+
+    from argus_herald import cli
+    from argus_herald.models import HANDED_OFF, PUBLISHING
+
+    store = Store(tmp_path / "s.sqlite")
+    draft_id, _ = store.add_draft(project="p", version="1", platform="twitter", title="t", body="hello", link="l")
+    store.transition(draft_id, ("pending",), "approved")
+    store.set_publish_at(draft_id, iso(datetime.now(UTC) - timedelta(minutes=10)))
+    _die_holding_claim(store, draft_id)
+    assert store.scheduled() == [] and store.get(draft_id).status == PUBLISHING
+    monkeypatch.setattr(cli, "configured_publishers", lambda config: {"twitter": TwitterPublisher()})
+    monkeypatch.setattr(cli, "_schedules", lambda config: {})
+    monkeypatch.setattr(cli, "load_gate", lambda privacy, env: gate)
+    monkeypatch.setattr(cli, "_notify_text", lambda *args: None)
+    cli._publish_due(types.SimpleNamespace(privacy=None), store, None)
+    assert store.get(draft_id).status == HANDED_OFF
+    store.close()

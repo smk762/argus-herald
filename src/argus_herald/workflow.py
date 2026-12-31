@@ -27,6 +27,7 @@ from argus_herald.models import (
     POST_KINDS,
     PUBLISHED,
     PUBLISHING,
+    REJECTED,
     Draft,
     Post,
     PublishResult,
@@ -464,15 +465,14 @@ def close_digests(
         row = existing.get(key)
         if row is not None and not _digest_incomplete(store, settings, publishers, row):
             continue
-        if row is None:
-            digest_id = store.create_digest(key, window.period_to.isoformat(), window.closes_at)
-        else:
-            digest_id = int(row["id"])
-        store.update_digest(digest_id, error=_DIGEST_BUILDING)
         from argus_herald.drafting import configured_backend
         from argus_herald.http import HttpClient
 
+        digest_id: int | None = int(row["id"]) if row is not None else None
         try:
+            if digest_id is None:
+                digest_id = store.create_digest(key, window.period_to.isoformat(), window.closes_at)
+            store.update_digest(digest_id, error=_DIGEST_BUILDING)
             # Without a gate the drafts are still made (approve and publish refuse them until the gate
             # is back) but the site page isn't written; build_digest says so in its status.
             try:
@@ -484,8 +484,12 @@ def close_digests(
         except Exception as exc:
             # A digest that failed to build would otherwise count as done and never be retried.
             log.warning("The digest for %s failed to build", window.start, exc_info=True)
-            if not store.list_drafts(post_key=f"digest:{key}"):
-                store.drop_digest(digest_id)
+            if digest_id is not None:
+                try:
+                    if not store.list_drafts(post_key=f"digest:{key}"):
+                        store.drop_digest(digest_id)
+                except Exception:
+                    log.warning("Could not drop incomplete digest %s", digest_id, exc_info=True)
             events.append(PollEvent("error", f"digest {window.start}", str(window.period_to), detail=str(exc)))
             continue
         current_digest = store.digest(digest_id)
@@ -869,9 +873,14 @@ def publish_draft(
     doesn't say nothing went out, or a run died holding its claim) is published again only with
     retry_unknown: a person has looked and the post isn't there. Without it, it could go out twice.
     due_at is the scheduled time the watcher is publishing it for: a draft no longer approved
-    for that time is refused."""
+    for that time is refused. A stale publishing claim (the run died; checked above) is that
+    same scheduled row, so it can be taken over."""
     if draft.status not in (APPROVED, FAILED, PUBLISHING):
         raise ReviewError(f"Draft {draft.id} is {draft.status}. Approve it before publishing.")
+    if due_at is not None and draft.status == FAILED:
+        raise ReviewError(
+            f"Draft {draft.id} is {draft.status} and cannot be published on a schedule; retry it manually."
+        )
     # Checked again here: the deny-list or config may have changed since approval.
     enforce_gate(store, gate, draft)
     problems = media_problems(store, publisher, draft)
@@ -904,7 +913,11 @@ def publish_draft(
     # the post could be out, and claiming FAILED from an APPROVED snapshot would post it twice.
     sources, expect = (draft.status,), {"updated_at": draft.updated_at}
     if due_at is not None:
-        sources, expect = (APPROVED,), {**expect, "publish_at": due_at}
+        # Still the scheduled row: approved for this time, or the stale publishing claim checked
+        # above. publish_at must still be the time the watcher is publishing it for, and updated_at
+        # the claim that was read, so a reschedule or a newer claim is not taken.
+        sources = (APPROVED, PUBLISHING) if draft.status == PUBLISHING else (APPROVED,)
+        expect = {**expect, "publish_at": due_at}
     locked = store.transition(draft.id, sources, PUBLISHING, expect=expect, error=None)
     if locked is None:
         raise ReviewError(f"Draft {draft.id} changed before it could be published")
@@ -925,7 +938,21 @@ def publish_draft(
         error=None,
         note=result.detail if result.handed_off else locked.note,
     )
-    if done is None and not result.handed_off:
+    if done is None and result.handed_off:
+        # The handoff is out but the draft moved on meanwhile (another run failed or took over the claim,
+        # or a person rejected it). Record it anyway so it isn't handed off again; only a draft that
+        # already holds a result of its own is left alone.
+        done = store.transition(
+            draft.id,
+            (PENDING, APPROVED, FAILED, PUBLISHING, REJECTED),
+            status,
+            external_id=result.external_id,
+            error=None,
+            note=result.detail,
+        )
+        if done is not None:
+            log.warning("Draft %s changed while it was being published; recorded its %s anyway", draft.id, status)
+    elif done is None:
         done = _record_late(store, locked, result)
     if done is None:
         log.error(
@@ -934,7 +961,14 @@ def publish_draft(
             result.external_id or "no post id",
             status,
         )
-    elif not result.handed_off:
+        # Another run may have recorded a result, and _record_late keeps a post its draft couldn't take.
+        # Otherwise fail, so callers don't treat an unrecorded publish or handoff as persisted.
+        current = store.get(draft.id)
+        if current is None or (result.handed_off and current.status not in (PUBLISHED, HANDED_OFF)):
+            raise ReviewError(
+                f"Draft {draft.id} went out ({result.external_id or 'no post id'}) but could not be marked {status}"
+            )
+    if not result.handed_off:
         _queue_mint_report(store, draft.id)
     return result
 
@@ -952,7 +986,7 @@ def _record_late(store: Store, sent: Draft, result: PublishResult) -> Draft | No
             expect={"title": sent.title, "body": sent.body, "reply": sent.reply},
             external_id=result.external_id,
         )
-        if done is None:
+        if done is None and store.get(sent.id) is not None:
             store.add_unrecorded_post(sent, result.external_id)
     if done is not None:
         log.warning("Draft %s changed while it was being published; recorded its post anyway", sent.id)

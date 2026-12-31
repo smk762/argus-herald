@@ -731,9 +731,11 @@ def cmd_scheduled(store: Store) -> int:
 
 def _publish_due(config: Config, store: Store, http: HttpClient) -> None:
     """Publish or hand off scheduled drafts that are due, and say so."""
-    from argus_herald.schedule import publish_due
+    from argus_herald.schedule import publish_due, stale_publishing_due
 
-    if not store.scheduled():
+    # scheduled() is only approved rows. A run that died mid-publish leaves the draft publishing,
+    # and that claim is still due: skipping here would never hand it to publish_due.
+    if not store.scheduled() and not stale_publishing_due(store, datetime.now(UTC)):
         return
     try:
         gate = load_gate(config.privacy, os.environ)

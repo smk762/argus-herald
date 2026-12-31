@@ -600,9 +600,26 @@ class Store:
         """The last freshness check of every clip that has one, by clip id."""
         return {row["clip_id"]: dict(row) for row in self.conn.execute("SELECT * FROM clip_freshness")}
 
+    _FRESHNESS = (
+        "state",
+        "commits",
+        "ui_files",
+        "files_changed",
+        "truncated",
+        "head_commit",
+        "branch",
+        "base_commit",
+        "base_version",
+        "newest_version",
+        "reason",
+    )
+
     def save_freshness(self, clip_id: str, **fields: object) -> None:
         """Record a completed check; it replaces the last one, failure included."""
-        row = {"clip_id": clip_id, **fields, "checked_at": utc_now_iso(), "failed_at": "", "error": ""}
+        unknown = set(fields) - set(self._FRESHNESS)
+        if unknown:
+            raise ValueError(f"Unknown freshness fields: {unknown}")
+        row = {**fields, "clip_id": clip_id, "checked_at": utc_now_iso(), "failed_at": "", "error": ""}
         names = ", ".join(row)
         self.conn.execute(
             f"INSERT OR REPLACE INTO clip_freshness ({names}) VALUES ({', '.join('?' * len(row))})",
@@ -847,8 +864,12 @@ class Store:
         return bool(cur.rowcount)
 
     def set_schedule_error(self, draft_id: int, error: str) -> None:
-        """Why an approved draft's scheduled post didn't go out. A draft that moved on keeps its own error."""
-        self.conn.execute("UPDATE drafts SET error = ? WHERE id = ? AND status = 'approved'", (error, draft_id))
+        """Why a scheduled post didn't go out. An approved draft keeps its slot. A publishing claim
+        keeps its updated_at, so the claim stays as stale as it was. A draft that moved on is left alone."""
+        self.conn.execute(
+            "UPDATE drafts SET error = ? WHERE id = ? AND status IN ('approved', 'publishing')",
+            (error, draft_id),
+        )
 
     def due(self, now: str) -> list[Draft]:
         rows = self.conn.execute(

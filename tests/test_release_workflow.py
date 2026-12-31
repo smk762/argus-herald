@@ -146,7 +146,7 @@ def _dispatch(repo: Path) -> dict[str, str]:
 
 def test_a_cortex_dispatch_only_rebuilds_a_release_that_is_on_main(clone: Path) -> None:
     """The newest tags are final but unmerged: the push path refuses them, so `latest` must not move to them."""
-    assert _dispatch(clone) == {"tag": "v1.0.0", "sha": _git(clone, "rev-parse", "v1.0.0"), "final": "true"}
+    assert _dispatch(clone) == {"tag": "v1.0.0", "sha": _git(clone, "rev-parse", "v1.0.0^{commit}"), "final": "true"}
     _git(clone, "push", "-q", "origin", "unmerged:main")
     commit = _git(clone, "rev-parse", "v9.0.0^{commit}")  # the commit, not the annotated tag's own id
     assert _dispatch(clone) == {"tag": "v9.0.0", "sha": commit, "final": "true"}
@@ -161,3 +161,13 @@ def test_the_dispatch_checkout_has_the_history_the_check_needs() -> None:
     steps = yaml.safe_load(RELEASE.read_text())["jobs"]["release-tag"]["steps"]
     [checkout] = [step for step in steps if step.get("uses", "").startswith("actions/checkout@")]
     assert checkout["with"]["fetch-depth"] == 0
+
+
+def test_pypi_publish_skips_existing_files_on_rerun() -> None:
+    """A re-run after PyPI already accepted the wheels must succeed so github-release still runs."""
+    jobs = yaml.safe_load(RELEASE.read_text())["jobs"]
+    for job_name in ("publish-testpypi", "publish-pypi"):
+        [publish] = [
+            step for step in jobs[job_name]["steps"] if step.get("uses", "").startswith("pypa/gh-action-pypi-publish@")
+        ]
+        assert (publish.get("with") or {}).get("skip-existing") is True, job_name
