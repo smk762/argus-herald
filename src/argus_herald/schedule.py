@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from argus_herald.config import Schedule
-from argus_herald.models import APPROVED, FAILED, Draft
+from argus_herald.models import APPROVED, FAILED, PUBLISHING, Draft
 from argus_herald.store import Store
 
 log = logging.getLogger(__name__)
@@ -101,11 +101,41 @@ class DueResult:
     repeat: bool = False  # the same failure as last time: already reported, so no new alert
 
 
+def stale_publishing_due(store: Store, now: datetime) -> list[Draft]:
+    """Due drafts left publishing by a run that died. A claim younger than STALE_PUBLISH belongs to a
+    run that may still be posting, so it is not returned."""
+    from argus_herald.workflow import _stale_claim
+
+    horizon = now + timedelta(seconds=59)
+    found: list[Draft] = []
+    for draft in store.list_drafts(status=PUBLISHING):
+        if not draft.publish_at or not _stale_claim(draft):
+            continue
+        try:
+            when = parse(draft.publish_at)
+        except ValueError:
+            continue
+        if when > horizon:
+            continue
+        current = store.get(draft.id)
+        if (
+            current is None
+            or current.status != PUBLISHING
+            or current.publish_at != draft.publish_at
+            or current.updated_at != draft.updated_at
+            or not _stale_claim(current)
+        ):
+            continue
+        found.append(current)
+    return found
+
+
 def publish_due(
     store: Store, publishers: dict, schedules: dict[str, Schedule], env, http, gate, now: datetime
 ) -> list[DueResult]:
-    """Publish or hand off every approved draft whose time has come. A person can move a draft while the ones
-    before it are being sent, so each is read again at its turn and claimed only at the time it was due."""
+    """Publish or hand off every approved draft whose time has come, and take over a publishing claim
+    a run left behind. A person can move a draft while the ones before it are being sent, so each is
+    read again at its turn and claimed only at the time it was due."""
     from argus_herald.http import HttpError
     from argus_herald.workflow import ReviewError, publish_draft
 
@@ -150,7 +180,33 @@ def publish_due(
             results.append(DueResult("failed", draft, f"{type(exc).__name__}: {exc}"))
             continue
         results.append(DueResult("handed_off" if result.handed_off else "published", draft, result.detail))
+    for draft in stale_publishing_due(store, now):
+        results.extend(_publish_stale_claim(store, draft, publishers, env, http, gate))
     return results
+
+
+def _publish_stale_claim(store: Store, draft: Draft, publishers: dict, env, http, gate) -> list[DueResult]:
+    """Finish a scheduled publish whose run died holding the claim. An API post is not sent again:
+    publish_draft refuses that until a person has checked it isn't out."""
+    from argus_herald.http import HttpError
+    from argus_herald.workflow import ReviewError, publish_draft
+
+    publisher = publishers.get(draft.platform)
+    if publisher is None:
+        return [_still_due(store, draft, f"no publisher for {draft.platform}")]
+    if gate is None:
+        return [_still_due(store, draft, "privacy gate unavailable; nothing is published without it")]
+    try:
+        result = publish_draft(store, publisher, draft, env, http, gate=gate, due_at=draft.publish_at)
+    except ReviewError as exc:
+        # Refused before a post (the last one may be out, or the gate). The draft stays publishing.
+        return [_still_due(store, draft, str(exc))]
+    except (OSError, ValueError, HttpError) as exc:
+        return [DueResult("failed", draft, str(exc))]
+    except Exception as exc:  # a publisher's own bug costs this draft alone
+        log.exception("Scheduled draft %s failed to publish", draft.id)
+        return [DueResult("failed", draft, f"{type(exc).__name__}: {exc}")]
+    return [DueResult("handed_off" if result.handed_off else "published", draft, result.detail)]
 
 
 def _unmoved(store: Store, draft: Draft) -> Draft | None:

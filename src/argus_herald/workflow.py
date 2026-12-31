@@ -870,7 +870,8 @@ def publish_draft(
     doesn't say nothing went out, or a run died holding its claim) is published again only with
     retry_unknown: a person has looked and the post isn't there. Without it, it could go out twice.
     due_at is the scheduled time the watcher is publishing it for: a draft no longer approved
-    for that time is refused."""
+    for that time is refused. A stale publishing claim (the run died; checked above) is that
+    same scheduled row, so it can be taken over."""
     if draft.status not in (APPROVED, FAILED, PUBLISHING):
         raise ReviewError(f"Draft {draft.id} is {draft.status}. Approve it before publishing.")
     # Checked again here: the deny-list or config may have changed since approval.
@@ -898,7 +899,11 @@ def publish_draft(
     # the post could be out, and claiming FAILED from an APPROVED snapshot would post it twice.
     sources, expect = (draft.status,), {"updated_at": draft.updated_at}
     if due_at is not None:
-        sources, expect = (APPROVED,), {**expect, "publish_at": due_at}
+        # Still the scheduled row: approved for this time, or the stale publishing claim checked
+        # above. publish_at must still be the time the watcher is publishing it for, and updated_at
+        # the claim that was read, so a reschedule or a newer claim is not taken.
+        sources = (APPROVED, PUBLISHING) if draft.status == PUBLISHING else (APPROVED,)
+        expect = {**expect, "publish_at": due_at}
     locked = store.transition(draft.id, sources, PUBLISHING, expect=expect, error=None)
     if locked is None:
         raise ReviewError(f"Draft {draft.id} changed before it could be published")
