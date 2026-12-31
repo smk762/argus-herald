@@ -386,3 +386,20 @@ def test_a_feed_item_that_can_never_be_a_post_is_reported_once(tmp_path, monkeyp
     assert event.kind == "error" and "HTTPS" in event.detail and "not tried again" in event.detail
     assert poll_feeds(config, made, None, [object()]) == []
     made.close()
+
+
+def test_parse_atom_clamps_out_of_range_aware_timestamps() -> None:
+    """Out-of-range aware timestamps (year 9999 negative offset, year 1 positive offset) sort without OverflowError."""
+    from argus_herald.feeds import _when
+
+    body = b"""<?xml version="1.0" encoding="utf-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry><id>undated</id><title>U</title><link href="https://example.org/u"/></entry>
+      <entry><id>normal</id><title>M</title><link href="https://example.org/m"/><published>2025-06-01T12:00:00Z</published></entry>
+      <entry><id>max-oor</id><title>Hi</title><link href="https://example.org/hi"/><published>9999-12-31T23:59:59-05:00</published></entry>
+      <entry><id>min-oor</id><title>Lo</title><link href="https://example.org/lo"/><published>0001-01-01T00:00:00+05:00</published></entry>
+    </feed>"""
+    items = parse_atom(body)
+    assert [it.id for it in items] == ["undated", "min-oor", "normal", "max-oor"]
+    assert _when("9999-12-31T23:59:59-05:00") == datetime.max.replace(tzinfo=UTC)
+    assert _when("0001-01-01T00:00:00+05:00") == datetime.min.replace(tzinfo=UTC)
