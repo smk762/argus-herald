@@ -877,6 +877,10 @@ def publish_draft(
     same scheduled row, so it can be taken over."""
     if draft.status not in (APPROVED, FAILED, PUBLISHING):
         raise ReviewError(f"Draft {draft.id} is {draft.status}. Approve it before publishing.")
+    if due_at is not None and draft.status == FAILED:
+        raise ReviewError(
+            f"Draft {draft.id} is {draft.status} and cannot be published on a schedule; retry it manually."
+        )
     # Checked again here: the deny-list or config may have changed since approval.
     enforce_gate(store, gate, draft)
     problems = media_problems(store, publisher, draft)

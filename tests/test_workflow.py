@@ -987,3 +987,24 @@ def test_close_digests_store_failure_records_error_and_continues_remaining_windo
     assert len(store.list_drafts(post_key="digest:2026-11-23")) == 1
     store.close()
 
+def test_publish_draft_with_due_at_rejects_failed_draft_clearly(tmp_path):
+    from argus_herald.models import FAILED
+
+    store = Store(tmp_path / "state.sqlite")
+    draft_id, _ = store.add_draft(
+        project="argus-atlas",
+        version="0.2.0",
+        platform="twitter",
+        title="",
+        body="argus-atlas 0.2.0 is out",
+        link="https://pypi.org/project/argus-atlas/0.2.0/",
+    )
+    due = "2026-11-20T12:00:00+00:00"
+    store.transition(draft_id, (PENDING,), APPROVED, publish_at=due)
+    store.transition(draft_id, (APPROVED,), FAILED, error="HTTP 400 refused")
+    draft = store.get(draft_id)
+    with pytest.raises(ReviewError, match="cannot be published on a schedule"):
+        publish_draft(store, TwitterPublisher(), draft, {}, None, gate=load_gate({}), due_at=due)
+    assert store.get(draft_id).status == FAILED
+    store.close()
+
