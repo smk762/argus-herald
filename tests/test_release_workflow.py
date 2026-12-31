@@ -161,3 +161,13 @@ def test_the_dispatch_checkout_has_the_history_the_check_needs() -> None:
     steps = yaml.safe_load(RELEASE.read_text())["jobs"]["release-tag"]["steps"]
     [checkout] = [step for step in steps if step.get("uses", "").startswith("actions/checkout@")]
     assert checkout["with"]["fetch-depth"] == 0
+
+
+def test_pypi_publish_skips_existing_files_on_rerun() -> None:
+    """A re-run after PyPI already accepted the wheels must succeed so github-release still runs."""
+    jobs = yaml.safe_load(RELEASE.read_text())["jobs"]
+    for job_name in ("publish-testpypi", "publish-pypi"):
+        [publish] = [
+            step for step in jobs[job_name]["steps"] if step.get("uses", "").startswith("pypa/gh-action-pypi-publish@")
+        ]
+        assert (publish.get("with") or {}).get("skip-existing") is True, job_name
