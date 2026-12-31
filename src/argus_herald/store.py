@@ -820,8 +820,12 @@ class Store:
         return bool(cur.rowcount)
 
     def set_schedule_error(self, draft_id: int, error: str) -> None:
-        """Why an approved draft's scheduled post didn't go out. A draft that moved on keeps its own error."""
-        self.conn.execute("UPDATE drafts SET error = ? WHERE id = ? AND status = 'approved'", (error, draft_id))
+        """Why a scheduled post didn't go out. An approved draft keeps its slot. A publishing claim
+        keeps its updated_at, so the claim stays as stale as it was. A draft that moved on is left alone."""
+        self.conn.execute(
+            "UPDATE drafts SET error = ? WHERE id = ? AND status IN ('approved', 'publishing')",
+            (error, draft_id),
+        )
 
     def due(self, now: str) -> list[Draft]:
         rows = self.conn.execute(

@@ -475,6 +475,46 @@ def test_a_draft_another_run_is_publishing_is_not_published_again(tmp_path):
     store.close()
 
 
+def test_scheduled_publish_takes_over_a_stale_publishing_claim(tmp_path):
+    """The watcher passes due_at. A claim a run left behind is still that scheduled row, so it can
+    be taken over; claiming only from approved leaves it publishing."""
+    from argus_herald.models import PUBLISHING
+    from argus_herald.workflow import STALE_PUBLISH
+
+    store, http, draft = _approved_twitter(tmp_path)
+    when = datetime.now(UTC).replace(second=0, microsecond=0).isoformat()
+    assert store.set_publish_at(draft.id, when)
+    assert store.transition(draft.id, (APPROVED,), PUBLISHING) is not None
+    died = (datetime.now(UTC) - STALE_PUBLISH - timedelta(minutes=1)).isoformat()
+    store.conn.execute("UPDATE drafts SET updated_at = ? WHERE id = ?", (died, draft.id))
+    result = publish_draft(store, TwitterPublisher(), store.get(draft.id), {}, http, gate=load_gate({}), due_at=when)
+    assert result.handed_off and store.get(draft.id).status == HANDED_OFF
+    store.close()
+
+
+def test_a_stale_api_claim_can_be_published_for_its_slot_once_checked(tmp_path):
+    """retry_unknown means a person looked. due_at must not refuse the stale claim that was checked."""
+    from argus_herald.models import PUBLISHING, PublishResult
+    from argus_herald.workflow import STALE_PUBLISH
+
+    store, http, draft = _approved_twitter(tmp_path)
+    when = datetime.now(UTC).replace(second=0, microsecond=0).isoformat()
+    assert store.set_publish_at(draft.id, when)
+    posts = []
+
+    class Api(TwitterPublisher):
+        def publish(self, locked, env, http):
+            posts.append(locked.id)
+            return PublishResult(external_id="https://x.com/dragonhound3/status/5", detail="posted")
+
+    assert store.transition(draft.id, (APPROVED,), PUBLISHING) is not None
+    died = (datetime.now(UTC) - STALE_PUBLISH - timedelta(minutes=1)).isoformat()
+    store.conn.execute("UPDATE drafts SET updated_at = ? WHERE id = ?", (died, draft.id))
+    publish_draft(store, Api("api"), store.get(draft.id), {}, http, gate=load_gate({}), due_at=when, retry_unknown=True)
+    assert posts == [draft.id] and store.get(draft.id).status == PUBLISHED
+    store.close()
+
+
 def test_a_stale_claim_taken_over_after_it_was_read_cannot_be_rejected(tmp_path, monkeypatch):
     from argus_herald import workflow
     from argus_herald.models import PUBLISHING
