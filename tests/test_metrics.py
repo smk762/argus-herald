@@ -388,3 +388,26 @@ def test_opening_an_older_file_drops_the_login_hashes_and_keeps_every_star(tmp_p
     m.close()
     assert b"feedface" not in path.read_bytes()  # not left behind in the file's free pages
     Metrics(path).close()  # and a second open has nothing to do
+
+
+def test_gh_headers_refuses_plain_http_token_and_collect_records_error(tmp_path, monkeypatch):
+    import pytest
+
+    from argus_herald import metrics as metrics_module
+    from argus_herald.metrics import _gh_headers, collect_stars, collect_traffic
+
+    monkeypatch.setattr(metrics_module, "GITHUB_API", "http://api.github.example")
+    with pytest.raises(ValueError, match="plain http"):
+        _gh_headers("ghp_secret")
+    assert _gh_headers("") == {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+
+    class NeverCalled:
+        def request(self, *args, **kwargs):
+            raise AssertionError("plain http request with token must not be sent")
+
+    m = Metrics(tmp_path / "m.sqlite")
+    with pytest.raises(ValueError, match="plain http"):
+        collect_traffic(m, NeverCalled(), "smk762", ["argus-atlas"], "ghp_secret")
+    with pytest.raises(ValueError, match="plain http"):
+        collect_stars(m, NeverCalled(), "smk762", ["argus-atlas"], "ghp_secret")
+    m.close()
