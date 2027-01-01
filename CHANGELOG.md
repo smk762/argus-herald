@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The image's `latest` tag never goes back to an older release. A hotfix tagged after a newer release, or a rebuild that
+  finishes after one, used to move it back.
 - Unscheduling or postponing a due draft while the watcher is still sending the ones before it now holds: the
   draft is no longer posted anyway, or its new time cleared as missed.
 - `drafting.models` picks the model for that task. A headline can use a different model from a digest;

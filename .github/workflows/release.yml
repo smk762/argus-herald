@@ -155,9 +155,10 @@ jobs:
   release-tag:
     # The tag the image jobs build: the pushed one, or on a cortex dispatch the
     # newest final release on main: a tag the build job refused to publish gets no
-    # image from a dispatch either. Only a final release (vX.Y.Z) moves `latest`, so a
-    # dispatch does not rebuild a pre-release, and a pushed pre-release gets its
-    # own image tag but leaves `latest` where it was.
+    # image from a dispatch either. Only the newest final release (vX.Y.Z) on main moves
+    # `latest`, so a dispatch does not rebuild a pre-release, and a pushed pre-release
+    # or backport (v0.3.1 after v0.4.0) gets its own image tag but leaves `latest`
+    # where it was.
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
@@ -165,21 +166,24 @@ jobs:
       final: ${{ steps.tag.outputs.final }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        if: github.event_name == 'repository_dispatch'
         with:
           fetch-depth: 0 # the tags' commits and main's history, to check one is on the other
       - id: tag
         env:
           CORTEX_VERSION: ${{ github.event.client_payload.version }}
         run: |
+          git fetch -q origin +refs/heads/main:refs/remotes/origin/main '+refs/tags/v*:refs/tags/v*'
           if [ "$GITHUB_EVENT_NAME" != repository_dispatch ]; then
             echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
             echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-            if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then final=true; else final=false; fi
+            # This tag counts before it is on main: the build job refuses it until then, and "Re-run
+            # failed jobs" after main catches up keeps the `final` decided here.
+            newest=$({ git tag --list 'v*' --merged origin/main; echo "$GITHUB_REF_NAME"; } \
+              | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+$/p' | sort -V | tail -n1)
+            if [ "$GITHUB_REF_NAME" = "$newest" ]; then final=true; else final=false; fi
             echo "final=$final" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git fetch -q origin +refs/heads/main:refs/remotes/origin/main
           refs=$(git ls-remote --tags origin 'refs/tags/v*')
           tag=""
           for candidate in $(echo "$refs" | sed -n 's|.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)\(\^{}\)\{0,1\}$|\1|p' | sort -urV); do
@@ -213,7 +217,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.release-tag.outputs.tag }}
-          fetch-depth: 1 # hatch-vcs reads the tag from git history
+          fetch-depth: 0 # the push step checks which release tags are on main
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
@@ -225,6 +229,9 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/argus-herald
           labels: org.opencontainers.image.revision=${{ needs.release-tag.outputs.sha }}
+          # Without latest=false, type=semver adds `latest` by itself for every final version.
+          flavor: |
+            latest=false
           tags: |
             type=semver,pattern={{version}},value=${{ needs.release-tag.outputs.tag }}
             type=semver,pattern={{major}}.{{minor}},value=${{ needs.release-tag.outputs.tag }}
@@ -233,7 +240,7 @@ jobs:
         with:
           context: .
           file: ./Dockerfile
-          push: true
+          load: true # not pushed here: the next step first checks for a newer release
           build-args: |
             VERSION=${{ steps.meta.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
@@ -243,3 +250,37 @@ jobs:
           no-cache: ${{ github.event_name == 'repository_dispatch' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Push the image
+        # The build took minutes, and a re-run of this job alone keeps the `final` that release-tag
+        # decided the first time, so look again for newer final releases on main before any tag moves.
+        # Not a `concurrency` group: one keeps a single waiting job, so a third run would cancel a
+        # waiting release's image. From argus-pkg-template's release.yml.
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          TAG: ${{ needs.release-tag.outputs.tag }}
+        run: |
+          image=$(echo "$TAGS" | head -n1)
+          for tag in $TAGS; do
+            # Checked before each tag, not once: the first push uploads every layer, which takes a while.
+            git fetch -q origin +refs/heads/main:refs/remotes/origin/main '+refs/tags/v*:refs/tags/v*'
+            finals=$(git tag --list 'v*' --merged origin/main | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+$/p')
+            newer=$(printf '%s\n' "$finals" "$TAG" | sort -uV | awk -v t="$TAG" 'seen; $0 == t {seen = 1}')
+            held=""
+            for t in $newer; do
+              if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
+                # Once the newer release has its image, this rebuild has nothing left to refresh.
+                if docker manifest inspect "${image%:*}:${t#v}" > /dev/null 2>&1; then
+                  echo "::notice::$t was published while $TAG was rebuilding, so $TAG is not pushed over it."
+                  exit 0
+                fi
+              else
+                # A tag's own run always pushes X.Y.Z, but `latest` and X.Y stay with a newer release.
+                held="$held latest"
+                if [ "${t%.*}" = "${TAG%.*}" ]; then minor="${t%.*}"; held="$held ${minor#v}"; fi
+              fi
+            done
+            case " $held " in
+              *" ${tag##*:} "*) echo "::notice::A release newer than $TAG exists, so $TAG does not move ${tag##*:}." ;;
+              *) docker push "$tag" ;;
+            esac
+          done
