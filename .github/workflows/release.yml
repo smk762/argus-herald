@@ -256,25 +256,31 @@ jobs:
           TAGS: ${{ steps.meta.outputs.tags }}
           TAG: ${{ needs.release-tag.outputs.tag }}
         run: |
-          git fetch -q origin +refs/heads/main:refs/remotes/origin/main '+refs/tags/v*:refs/tags/v*'
-          finals=$(git tag --list 'v*' --merged origin/main | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+$/p')
-          newer=$(printf '%s\n' "$finals" "$TAG" | sort -uV | awk -v t="$TAG" 'seen; $0 == t {seen = 1}')
           image=$(echo "$TAGS" | head -n1)
-          held=""
-          for t in $newer; do
-            if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
-              # Once the newer release has its image, this rebuild has nothing left to refresh.
-              if docker manifest inspect "${image%:*}:${t#v}" > /dev/null 2>&1; then
-                echo "::notice::$t was published while $TAG was rebuilding, so $TAG is not pushed over it."
-                exit 0
-              fi
-            else
-              # A tag's own run always pushes X.Y.Z, but `latest` and X.Y stay with a newer release.
-              held="$held latest"
-              if [ "${t%.*}" = "${TAG%.*}" ]; then minor="${t%.*}"; held="$held ${minor#v}"; fi
-            fi
-          done
           for tag in $TAGS; do
+            # Checked before each tag, not once: the first push uploads every layer, which takes a while.
+            git fetch -q origin +refs/heads/main:refs/remotes/origin/main '+refs/tags/v*:refs/tags/v*'
+            finals=$(git tag --list 'v*' --merged origin/main | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+$/p')
+            newer=$(printf '%s\n' "$finals" "$TAG" | sort -uV | awk -v t="$TAG" 'seen; $0 == t {seen = 1}')
+            held=""
+            for t in $newer; do
+              if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
+                # Once the newer release has its image, this rebuild has nothing left to refresh.
+                if found=$(docker manifest inspect "${image%:*}:${t#v}" 2>&1); then
+                  echo "::notice::$t was published while $TAG was rebuilding, so $TAG is not pushed over it."
+                  exit 0
+                fi
+                # Only the registry saying there is no such image counts as unpublished, not a failed lookup.
+                case "$found" in
+                  *"manifest unknown"*|*"no such manifest"*) ;;
+                  *) echo "::error::Could not check whether $t has an image, so $tag is not pushed: $found"; exit 1 ;;
+                esac
+              else
+                # A tag's own run always pushes X.Y.Z, but `latest` and X.Y stay with a newer release.
+                held="$held latest"
+                if [ "${t%.*}" = "${TAG%.*}" ]; then minor="${t%.*}"; held="$held ${minor#v}"; fi
+              fi
+            done
             case " $held " in
               *" ${tag##*:} "*) echo "::notice::A release newer than $TAG exists, so $TAG does not move ${tag##*:}." ;;
               *) docker push "$tag" ;;
