@@ -177,9 +177,13 @@ def test_pypi_publish_skips_existing_files_on_rerun() -> None:
 
 
 def _release(clone: Path, *tags: str) -> None:
-    """Tag new commits on main, in this order, and push them."""
+    """Tag new commits on main, in this order, and push them. A tag the clone already has, like the
+    fixture's v1.0.0 on main or its v9.0.0 on no release branch, keeps the commit it is on now."""
     _git(clone, "checkout", "-q", "main")
+    there = set(_git(clone, "tag", "--list").split())
     for tag in tags:
+        if tag in there:
+            continue
         _git(clone, "commit", "-q", "--allow-empty", "-m", tag)
         _git(clone, "tag", tag)
     _git(clone, "push", "-q", "origin", "main", "--tags")
@@ -187,11 +191,18 @@ def _release(clone: Path, *tags: str) -> None:
 
 @pytest.mark.parametrize(
     ("tag", "final"),
-    [("v1.10.0", "true"), ("v1.9.1", "false"), ("v1.0.0", "false"), ("v1.11.0-rc.1", "false"), ("v1.11.0rc1", "false")],
+    [
+        ("v1.10.0", "true"),
+        ("v1.9.1", "false"),
+        ("v1.0.0", "false"),
+        ("v1.11.0-rc.1", "false"),
+        ("v1.11.0rc1", "false"),
+    ],
 )
 def test_only_the_newest_final_release_on_main_moves_latest(clone: Path, tag: str, final: str) -> None:
-    """v1.9.1 is a hotfix tagged after v1.10.0. v9.0.0 is newer but on no release branch, so it holds nothing back."""
-    _release(clone, "v1.10.0", "v1.9.1", "v1.11.0-rc.1", "v1.11.0rc1")
+    """v1.9.1 is a hotfix tagged after v1.10.0. v1.0.0 is the fixture's tag on main. v9.0.0 is newer but on
+    no release branch, so it holds nothing back: the v1.10.0 case is `final` even though v9.0.0 exists."""
+    _release(clone, "v1.10.0", "v1.9.1", "v1.0.0", "v1.11.0-rc.1", "v1.11.0rc1")
     sha = _git(clone, "rev-parse", f"{tag}^{{commit}}")
     out = _release_tag(clone, GITHUB_EVENT_NAME="push", GITHUB_REF_NAME=tag, GITHUB_SHA=sha)
     assert out == {"tag": tag, "sha": sha, "final": final}
