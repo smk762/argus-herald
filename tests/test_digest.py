@@ -462,7 +462,7 @@ def _umask():
     return mask
 
 
-def test_assisted_scrubs_for_task_backend(tmp_path, gate):
+def test_assisted_scrubs_for_task_backend(tmp_path, gate, monkeypatch):
     from argus_herald.digest import _headline_draft
 
     seen_facts = []
@@ -474,16 +474,18 @@ def test_assisted_scrubs_for_task_backend(tmp_path, gate):
         def for_task(self, task: str):
             return self
 
-        def generate(self, system: str, prompt: str, **kwargs) -> str:
-            seen_facts.append(prompt)
-            return "Great release!"
-
     class _LocalBaseBackend:
         remote = False
         label = "local-base"
 
         def for_task(self, task: str):
             return _TaskRemoteBackend()
+
+    def fake_draft(backend, publisher, request, link, gate_arg):
+        seen_facts.append(request.facts)
+        return "Great release!"
+
+    monkeypatch.setattr("argus_herald.drafting.draft", fake_draft)
 
     row = {
         "project": "argus-atlas",
