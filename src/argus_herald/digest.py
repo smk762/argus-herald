@@ -399,7 +399,7 @@ def _digest_facts(store: Store, window: Window, rows: list[sqlite3.Row], scrub: 
 
 def _headline_facts(row: sqlite3.Row, scrub: Callable[[str], str] = str) -> str:
     notes = scrub(row["notes"].strip())[:1500]
-    return f"Release: {row['project']} {row['version']}\nSummary: {row['summary']}\nRelease notes:\n{notes}"
+    return f"Release: {row['project']} {row['version']}\nSummary: {scrub(row['summary'])}\nRelease notes:\n{notes}"
 
 
 def _assisted(backend, publisher: Publisher, task: str, request_for, link: str, subject: str, gate: Gate | None):
