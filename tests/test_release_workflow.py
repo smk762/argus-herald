@@ -197,6 +197,13 @@ def test_only_the_newest_final_release_on_main_moves_latest(clone: Path, tag: st
     assert out == {"tag": tag, "sha": sha, "final": final}
 
 
+def test_a_tag_pushed_before_main_still_moves_latest_on_a_rerun(clone: Path) -> None:
+    """The build job refuses v1.1.0 until main has it. Re-running the failed jobs then keeps this first `final`."""
+    sha = _git(clone, "rev-parse", "v1.1.0^{commit}")
+    out = _release_tag(clone, GITHUB_EVENT_NAME="push", GITHUB_REF_NAME="v1.1.0", GITHUB_SHA=sha)
+    assert out["final"] == "true"
+
+
 def test_metadata_action_adds_no_latest_of_its_own() -> None:
     """By default type=semver adds `latest` for every final version, whatever release-tag decided."""
     steps = yaml.safe_load(RELEASE.read_text())["jobs"]["publish-image"]["steps"]

@@ -176,7 +176,10 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != repository_dispatch ]; then
             echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
             echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-            newest=$(git tag --list 'v*' --merged origin/main | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+$/p' | sort -V | tail -n1)
+            # This tag counts before it is on main: the build job refuses it until then, and "Re-run
+            # failed jobs" after main catches up keeps the `final` decided here.
+            newest=$({ git tag --list 'v*' --merged origin/main; echo "$GITHUB_REF_NAME"; } \
+              | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+$/p' | sort -V | tail -n1)
             if [ "$GITHUB_REF_NAME" = "$newest" ]; then final=true; else final=false; fi
             echo "final=$final" >> "$GITHUB_OUTPUT"
             exit 0
