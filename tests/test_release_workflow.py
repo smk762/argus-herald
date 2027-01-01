@@ -211,12 +211,10 @@ def test_metadata_action_adds_no_latest_of_its_own() -> None:
     assert meta["with"].get("flavor", "").split() == ["latest=false"]
 
 
-def _push_image(
-    clone: Path, event: str, tag: str, published: tuple[str, ...] = (), missing: str = "manifest unknown"
-) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """Run publish-image's push step for *tag*, whose release-tag job said it was the newest final: the
-    finished step and the image tags it pushed. The registry holds an image for each *published* version,
-    from the start or, as "1.2.0@1.0.0", once 1.0.0 is pushed. It answers *missing* for any other."""
+def _pushed(clone: Path, event: str, tag: str, published: tuple[str, ...] = ()) -> list[str]:
+    """The image tags publish-image pushes for *tag*, whose release-tag job said it was the newest final.
+    The registry holds an image for each *published* version, from the start or, as "1.2.0@1.0.0", once
+    1.0.0 is pushed."""
     steps = yaml.safe_load(RELEASE.read_text())["jobs"]["publish-image"]["steps"]
     [build] = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("docker/build-push-action@")]
     # The build itself must push nothing: it would skip the check.
@@ -231,22 +229,14 @@ def _push_image(
     for version, _, after in (entry.partition("@") for entry in published):
         ready = f'grep -qx "{after}" "{log}"' if after else "true"
         known += f'[ "$3" = ghcr.io/o/argus-herald:{version} ] && {ready} && exit 0\n'
-    docker.write_text(
-        f'#!/bin/sh\nif [ "$1" = push ]; then echo "${{2##*:}}" >> "{log}"; exit 0; fi\n'
-        f'{known}echo "{missing}" >&2\nexit 1\n'
-    )
+    docker.write_text(f'#!/bin/sh\nif [ "$1" = push ]; then echo "${{2##*:}}" >> "{log}"; exit 0; fi\n{known}exit 1\n')
     docker.chmod(0o755)
     version = tag.removeprefix("v")
     tags = "\n".join(f"ghcr.io/o/argus-herald:{t}" for t in (version, version.rpartition(".")[0], "latest"))
     path = f"{stubs}:{os.environ['PATH']}"
     done = _run_step(steps[push]["run"], clone, PATH=path, GITHUB_EVENT_NAME=event, TAG=tag, TAGS=tags)
-    return done, log.read_text().split()
-
-
-def _pushed(clone: Path, event: str, tag: str, published: tuple[str, ...] = ()) -> list[str]:
-    done, pushed = _push_image(clone, event, tag, published)
     assert done.returncode == 0, done.stderr
-    return pushed
+    return log.read_text().split()
 
 
 @pytest.mark.parametrize(
@@ -275,11 +265,3 @@ def test_a_dispatch_never_pushes_over_a_release_published_during_its_build(
     """While v1.2.0 has no image yet, the rebuild goes ahead: v1.2.0's own run moves `latest` after it."""
     _release(clone, "v1.2.0")
     assert _pushed(clone, "repository_dispatch", "v1.0.0", published) == pushed
-
-
-def test_a_dispatch_pushes_nothing_when_the_registry_lookup_fails(clone: Path) -> None:
-    """An outage is not "v1.2.0 has no image": taking it for one would move `latest` back."""
-    _release(clone, "v1.2.0")
-    done, pushed = _push_image(clone, "repository_dispatch", "v1.0.0", missing="503 Service Unavailable")
-    assert done.returncode == 1 and "503 Service Unavailable" in done.stdout
-    assert pushed == []

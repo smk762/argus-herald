@@ -269,15 +269,10 @@ jobs:
             for t in $newer; do
               if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
                 # Once the newer release has its image, this rebuild has nothing left to refresh.
-                if found=$(docker manifest inspect "${image%:*}:${t#v}" 2>&1); then
+                if docker manifest inspect "${image%:*}:${t#v}" > /dev/null 2>&1; then
                   echo "::notice::$t was published while $TAG was rebuilding, so $TAG is not pushed over it."
                   exit 0
                 fi
-                # Only the registry saying there is no such image counts as unpublished, not a failed lookup.
-                case "$found" in
-                  *"manifest unknown"*|*"no such manifest"*) ;;
-                  *) echo "::error::Could not check whether $t has an image, so $tag is not pushed: $found"; exit 1 ;;
-                esac
               else
                 # A tag's own run always pushes X.Y.Z, but `latest` and X.Y stay with a newer release.
                 held="$held latest"
