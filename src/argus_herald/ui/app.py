@@ -231,6 +231,8 @@ def create_app(
                 return _render(request, "missing.html", draft_id=draft_id, status_code=404)
             publisher = state["publishers"].get(draft.platform)
             page = _draft_context(config, draft, publisher)
+            # publish_draft refuses this too, unless the box is ticked.
+            page["outcome_unknown"] = page["outcome_unknown"] or store.unrecorded_post(draft) is not None
             page.update(_gate_context(store, state, draft))
             page.update(_media_context(store, config, draft, publisher))
             page.update(_schedule_context(store, draft, publisher))
