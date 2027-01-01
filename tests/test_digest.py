@@ -500,3 +500,39 @@ def test_assisted_scrubs_for_task_backend(tmp_path, gate, monkeypatch):
     assert rendered is not None
     assert seen_facts
     assert DENY_TERM not in seen_facts[0]
+
+
+def test_assisted_remote_task_without_gate_falls_back(monkeypatch):
+    from argus_herald.digest import _headline_draft
+
+    class _TaskRemoteBackend:
+        remote = True
+        label = "remote-task"
+
+        def for_task(self, task: str):
+            return self
+
+    class _LocalBaseBackend:
+        remote = False
+        label = "local-base"
+
+        def for_task(self, task: str):
+            return _TaskRemoteBackend()
+
+    def fake_draft(*args, **kwargs):
+        raise AssertionError("draft should not be called without a gate for a remote task backend")
+
+    monkeypatch.setattr("argus_herald.drafting.draft", fake_draft)
+
+    row = {
+        "project": "argus-atlas",
+        "version": "1.0.0",
+        "summary": f"Fixes {DENY_TERM} leak",
+        "notes": f"Details about {DENY_TERM}",
+        "url": "https://example.org/release",
+    }
+    rendered, _reply, drafted_by, note = _headline_draft(row, TwitterPublisher(), _LocalBaseBackend(), None)
+    assert drafted_by == "template"
+    assert note is not None
+    assert "privacy gate unavailable" in note
+    assert rendered is not None
