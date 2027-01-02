@@ -28,6 +28,7 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import quote
 
+from argus_cortex.net import plaintext_credential_host
 from argus_cortex.timestamps import utc_now_iso
 
 from argus_herald import declared
@@ -363,9 +364,12 @@ def _run(report: Report, metrics: Metrics, name: str, job, *, reraise_denied: bo
     report.lines.append(f"{name}: {detail}")
 
 
-def _gh_headers(token: str, accept: str = "application/vnd.github+json") -> dict[str, str]:
+def _gh_headers(token: str, accept: str = "application/vnd.github+json", url: str | None = None) -> dict[str, str]:
     headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
     if token:
+        target = GITHUB_API if url is None else url
+        if host := plaintext_credential_host(target):
+            raise ValueError(f"refusing to send GitHub token over plain http to {host}")
         headers["Authorization"] = f"Bearer {token}"
     return headers
 

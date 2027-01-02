@@ -132,16 +132,19 @@ def test_a_tag_must_be_on_the_release_branch(clone: Path, tag: str, publishes: b
     assert ("Nothing is published" in done.stdout) is not publishes
 
 
-def _dispatch(repo: Path) -> dict[str, str]:
-    """What the release-tag job outputs on a cortex-released dispatch."""
+def _release_tag(repo: Path, **env: str) -> dict[str, str]:
+    """What the release-tag job outputs for the event *env* describes."""
     steps = yaml.safe_load(RELEASE.read_text())["jobs"]["release-tag"]["steps"]
     [script] = [step["run"] for step in steps if step.get("id") == "tag"]
     output = repo.parent / "output"
     output.write_text("")
-    env = {"GITHUB_EVENT_NAME": "repository_dispatch", "GITHUB_OUTPUT": str(output), "CORTEX_VERSION": "1.2.3"}
-    done = _run_step(script, repo, **env)
+    done = _run_step(script, repo, GITHUB_OUTPUT=str(output), **env)
     assert done.returncode == 0, done.stderr
     return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+
+def _dispatch(repo: Path) -> dict[str, str]:
+    return _release_tag(repo, GITHUB_EVENT_NAME="repository_dispatch", CORTEX_VERSION="1.2.3")
 
 
 def test_a_cortex_dispatch_only_rebuilds_a_release_that_is_on_main(clone: Path) -> None:
@@ -161,3 +164,115 @@ def test_the_dispatch_checkout_has_the_history_the_check_needs() -> None:
     steps = yaml.safe_load(RELEASE.read_text())["jobs"]["release-tag"]["steps"]
     [checkout] = [step for step in steps if step.get("uses", "").startswith("actions/checkout@")]
     assert checkout["with"]["fetch-depth"] == 0
+
+
+def test_pypi_publish_skips_existing_files_on_rerun() -> None:
+    """A re-run after PyPI already accepted the wheels must succeed so github-release still runs."""
+    jobs = yaml.safe_load(RELEASE.read_text())["jobs"]
+    for job_name in ("publish-testpypi", "publish-pypi"):
+        [publish] = [
+            step for step in jobs[job_name]["steps"] if step.get("uses", "").startswith("pypa/gh-action-pypi-publish@")
+        ]
+        assert (publish.get("with") or {}).get("skip-existing") is True, job_name
+
+
+def _release(clone: Path, *tags: str) -> None:
+    """Tag new commits on main, in this order, and push them. A tag the clone already has, like the
+    fixture's v1.0.0 on main or its v9.0.0 on no release branch, keeps the commit it is on now."""
+    _git(clone, "checkout", "-q", "main")
+    there = set(_git(clone, "tag", "--list").split())
+    for tag in tags:
+        if tag in there:
+            continue
+        _git(clone, "commit", "-q", "--allow-empty", "-m", tag)
+        _git(clone, "tag", tag)
+    _git(clone, "push", "-q", "origin", "main", "--tags")
+
+
+@pytest.mark.parametrize(
+    ("tag", "final"),
+    [
+        ("v1.10.0", "true"),
+        ("v1.9.1", "false"),
+        ("v1.0.0", "false"),
+        ("v1.11.0-rc.1", "false"),
+        ("v1.11.0rc1", "false"),
+    ],
+)
+def test_only_the_newest_final_release_on_main_moves_latest(clone: Path, tag: str, final: str) -> None:
+    """v1.9.1 is a hotfix tagged after v1.10.0. v1.0.0 is the fixture's tag on main. v9.0.0 is newer but on
+    no release branch, so it holds nothing back: the v1.10.0 case is `final` even though v9.0.0 exists."""
+    _release(clone, "v1.10.0", "v1.9.1", "v1.0.0", "v1.11.0-rc.1", "v1.11.0rc1")
+    sha = _git(clone, "rev-parse", f"{tag}^{{commit}}")
+    out = _release_tag(clone, GITHUB_EVENT_NAME="push", GITHUB_REF_NAME=tag, GITHUB_SHA=sha)
+    assert out == {"tag": tag, "sha": sha, "final": final}
+
+
+def test_a_tag_pushed_before_main_still_moves_latest_on_a_rerun(clone: Path) -> None:
+    """The build job refuses v1.1.0 until main has it. Re-running the failed jobs then keeps this first `final`."""
+    sha = _git(clone, "rev-parse", "v1.1.0^{commit}")
+    out = _release_tag(clone, GITHUB_EVENT_NAME="push", GITHUB_REF_NAME="v1.1.0", GITHUB_SHA=sha)
+    assert out["final"] == "true"
+
+
+def test_metadata_action_adds_no_latest_of_its_own() -> None:
+    """By default type=semver adds `latest` for every final version, whatever release-tag decided."""
+    steps = yaml.safe_load(RELEASE.read_text())["jobs"]["publish-image"]["steps"]
+    [meta] = [step for step in steps if step.get("id") == "meta"]
+    assert meta["with"].get("flavor", "").split() == ["latest=false"]
+
+
+def _pushed(clone: Path, event: str, tag: str, published: tuple[str, ...] = ()) -> list[str]:
+    """The image tags publish-image pushes for *tag*, whose release-tag job said it was the newest final.
+    The registry holds an image for each *published* version, from the start or, as "1.2.0@1.0.0", once
+    1.0.0 is pushed."""
+    steps = yaml.safe_load(RELEASE.read_text())["jobs"]["publish-image"]["steps"]
+    [build] = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("docker/build-push-action@")]
+    # The build itself must push nothing: it would skip the check.
+    assert steps[build]["with"].get("load") is True and "push" not in steps[build]["with"]
+    [push] = [i for i, step in enumerate(steps) if "docker push" in step.get("run", "")]
+    assert push > build
+    stubs, log = clone.parent / "bin", clone.parent / "pushed"
+    stubs.mkdir()
+    log.write_text("")
+    docker = stubs / "docker"
+    known = ""
+    for version, _, after in (entry.partition("@") for entry in published):
+        ready = f'grep -qx "{after}" "{log}"' if after else "true"
+        known += f'[ "$3" = ghcr.io/o/argus-herald:{version} ] && {ready} && exit 0\n'
+    docker.write_text(f'#!/bin/sh\nif [ "$1" = push ]; then echo "${{2##*:}}" >> "{log}"; exit 0; fi\n{known}exit 1\n')
+    docker.chmod(0o755)
+    version = tag.removeprefix("v")
+    tags = "\n".join(f"ghcr.io/o/argus-herald:{t}" for t in (version, version.rpartition(".")[0], "latest"))
+    path = f"{stubs}:{os.environ['PATH']}"
+    done = _run_step(steps[push]["run"], clone, PATH=path, GITHUB_EVENT_NAME=event, TAG=tag, TAGS=tags)
+    assert done.returncode == 0, done.stderr
+    return log.read_text().split()
+
+
+@pytest.mark.parametrize(
+    ("released_meanwhile", "pushed"),
+    [
+        ((), ["1.0.0", "1.0", "latest"]),
+        (("v1.0.1",), ["1.0.0"]),
+        (("v1.2.0",), ["1.0.0", "1.0"]),
+        (("v1.2.0-rc.1",), ["1.0.0", "1.0", "latest"]),
+    ],
+)
+def test_a_release_tagged_during_the_build_keeps_the_moving_tags(
+    clone: Path, released_meanwhile: tuple[str, ...], pushed: list[str]
+) -> None:
+    _release(clone, *released_meanwhile)
+    assert _pushed(clone, "push", "v1.0.0") == pushed
+
+
+@pytest.mark.parametrize(
+    ("published", "pushed"),
+    [(("1.2.0",), []), (("1.2.0@1.0.0",), ["1.0.0"]), ((), ["1.0.0", "1.0", "latest"])],
+)
+def test_a_dispatch_never_pushes_over_a_release_published_during_its_build(
+    clone: Path, published: tuple[str, ...], pushed: list[str]
+) -> None:
+    """While v1.2.0 has no image yet, the rebuild goes ahead: v1.2.0's own run moves `latest` after it."""
+    _release(clone, "v1.2.0")
+    assert _pushed(clone, "repository_dispatch", "v1.0.0", published) == pushed

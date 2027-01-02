@@ -131,3 +131,18 @@ def test_refresh_text_respects_set_note_and_preserves_omitted_note(tmp_path):
     assert store.get(draft_id).body == "new"
     assert store.get(draft_id).note == "reviewer note"
     store.close()
+
+
+def test_save_freshness_rejects_unknown_columns_and_clip_id_override(tmp_path):
+    import pytest
+
+    store = Store(tmp_path / "s.sqlite")
+    store.save_freshness("clip-1", state="fresh", commits=0)
+    assert store.clip_freshness()["clip-1"]["state"] == "fresh"
+
+    with pytest.raises(ValueError, match="Unknown freshness fields"):
+        store.save_freshness("clip-1", **{"state) VALUES ('x', 'fresh'); --": "fresh"})
+    with pytest.raises(ValueError, match="Unknown freshness fields"):
+        store.save_freshness("clip-1", checked_at="1999-01-01T00:00:00Z", state="stale")
+    assert list(store.clip_freshness()) == ["clip-1"]
+    store.close()

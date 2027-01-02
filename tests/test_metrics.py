@@ -414,3 +414,26 @@ def test_same_second_stars_across_page_boundary_keep_distinct_nth(tmp_path):
     assert "(1 new)" in collect_stars(m, http, "smk762", ["argus-atlas"], "t")
     assert m.count("gh_stars", repo="argus-atlas") == 103
     m.close()
+
+
+def test_gh_headers_refuses_plain_http_token_and_collect_records_error(tmp_path, monkeypatch):
+    import pytest
+
+    from argus_herald import metrics as metrics_module
+    from argus_herald.metrics import _gh_headers, collect_stars, collect_traffic
+
+    monkeypatch.setattr(metrics_module, "GITHUB_API", "http://api.github.example")
+    with pytest.raises(ValueError, match="plain http"):
+        _gh_headers("ghp_secret")
+    assert _gh_headers("") == {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+
+    class NeverCalled:
+        def request(self, *args, **kwargs):
+            raise AssertionError("plain http request with token must not be sent")
+
+    m = Metrics(tmp_path / "m.sqlite")
+    with pytest.raises(ValueError, match="plain http"):
+        collect_traffic(m, NeverCalled(), "smk762", ["argus-atlas"], "ghp_secret")
+    with pytest.raises(ValueError, match="plain http"):
+        collect_stars(m, NeverCalled(), "smk762", ["argus-atlas"], "ghp_secret")
+    m.close()
