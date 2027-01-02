@@ -469,40 +469,52 @@ def collect_stars(metrics: Metrics, http: Http, owner: str, repos: list[str], to
     headers = _gh_headers(token, "application/vnd.github.star+json")
     added = 0
 
-    def fetch(repo: str, page: int) -> tuple[int, int, int]:
-        """Store one page: (items on the page, stars on it, stars that were new)."""
+    def fetch(repo: str, page: int) -> tuple[int, list[str]]:
+        """Read one page: (items on the page, starred_at timestamps on it)."""
         url = f"{GITHUB_API}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/stargazers?per_page=100&page={page}"
         batch = _get_json(http, url, headers)
         times = [str(item["starred_at"]) for item in batch if isinstance(item, dict) and item.get("starred_at")]
-        same_second: Counter[str] = Counter()
-        rows = []
-        for starred_at in times:
-            rows.append({"repo": repo, "starred_at": starred_at, "nth": same_second[starred_at]})
-            same_second[starred_at] += 1
-        before = metrics.count("gh_stars", repo=repo)
-        metrics.upsert("gh_stars", rows)
-        return len(batch), len(rows), metrics.count("gh_stars", repo=repo) - before
+        return len(batch), times
 
     capped: list[str] = []
     for repo in repos:
-        known = metrics.count("gh_stars", repo=repo)
+        existing_counts = Counter(
+            dict(
+                metrics.conn.execute(
+                    "SELECT starred_at, COUNT(*) FROM gh_stars WHERE repo = ? GROUP BY starred_at", (repo,)
+                )
+            )
+        )
+        known = sum(existing_counts.values())
         # Local rows are never deleted, but an unstar shortens GitHub's list, so new stars can sit
         # on an earlier page than the local count says. Start a page early, and walk back until a
-        # page holds a star already known (or page 1).
+        # page holds a star already known (or page 1), also stepping back if the first timestamp on
+        # the earliest fetched page belongs to a multi-star second that may start on the prior page.
         page = min(max(1, known // 100), STAR_PAGES)
-        size, stars, new = fetch(repo, page)
-        added += new
+        size, times = fetch(repo, page)
+        pages: dict[int, list[str]] = {page: times}
         back = page - 1
-        while back >= 1 and new == stars:
-            _, stars, new = fetch(repo, back)
-            added += new
+        while back >= 1 and (
+            not any(t in existing_counts for t in times) or (bool(times) and existing_counts[times[0]] > 1)
+        ):
+            _, times = fetch(repo, back)
+            pages[back] = times
             back -= 1
         while size >= 100 and page < STAR_PAGES:
             page += 1
-            size, _, new = fetch(repo, page)
-            added += new
+            size, times = fetch(repo, page)
+            pages[page] = times
         if size >= 100:  # a full last page: GitHub has stars past the pages it lists
             capped.append(repo)
+        same_second: Counter[str] = Counter()
+        rows = []
+        for p in sorted(pages):
+            for starred_at in pages[p]:
+                rows.append({"repo": repo, "starred_at": starred_at, "nth": same_second[starred_at]})
+                same_second[starred_at] += 1
+        before = metrics.count("gh_stars", repo=repo)
+        metrics.upsert("gh_stars", rows)
+        added += metrics.count("gh_stars", repo=repo) - before
     total = int(metrics.conn.execute("SELECT COUNT(*) FROM gh_stars").fetchone()[0])
     detail = f"{len(repos)} repos, {total} stars ({added} new)"
     if capped:

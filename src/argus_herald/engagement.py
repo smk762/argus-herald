@@ -378,11 +378,14 @@ def collect_posts(metrics, http: Http, now: datetime | None = None, env: Mapping
     """Sample every Bluesky, Mastodon and dev.to post that has reached a checkpoint. Cheap when none have."""
     now = now or datetime.now(UTC)
     report = PostReport()
-    devto_key = declared.read(declared.DEVTO_API_KEY, env).strip()
     for name, platforms, fetch in (
         ("bluesky", BSKY_PLATFORMS, bluesky_samples),
         ("mastodon", MASTODON_PLATFORMS, mastodon_samples),
-        ("devto", DEVTO_PLATFORMS, lambda h, p, n: devto_samples(h, p, n, devto_key)),
+        (
+            "devto",
+            DEVTO_PLATFORMS,
+            lambda h, p, n: devto_samples(h, p, n, declared.read(declared.DEVTO_API_KEY, env).strip()),
+        ),
     ):
         posts = due_posts(metrics.conn, platforms, now)
         if not posts:

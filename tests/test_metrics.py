@@ -390,6 +390,32 @@ def test_opening_an_older_file_drops_the_login_hashes_and_keeps_every_star(tmp_p
     Metrics(path).close()  # and a second open has nothing to do
 
 
+def test_same_second_stars_across_page_boundary_keep_distinct_nth(tmp_path):
+    from argus_herald.metrics import collect_stars
+
+    m = Metrics(tmp_path / "m.sqlite")
+    # 102 stars: indices 99 (last on page 1), 100 (first on page 2), and 101 share the exact same second.
+    logins = [f"u{i}" for i in range(102)]
+    http = Stargazers(logins)
+    shared = "2026-11-10T12:00:00Z"
+    http.times = {"u99": shared, "u100": shared, "u101": shared}
+
+    assert "(102 new)" in collect_stars(m, http, "smk762", ["argus-atlas"], "t")
+    assert m.count("gh_stars", repo="argus-atlas") == 102
+    nths = [
+        r[0]
+        for r in m.conn.execute(
+            "SELECT nth FROM gh_stars WHERE repo = 'argus-atlas' AND starred_at = ? ORDER BY nth", (shared,)
+        )
+    ]
+    assert nths == [0, 1, 2]
+    # Incremental run starting at page 2 must not collapse or duplicate the boundary group.
+    http.logins.append("u102")
+    assert "(1 new)" in collect_stars(m, http, "smk762", ["argus-atlas"], "t")
+    assert m.count("gh_stars", repo="argus-atlas") == 103
+    m.close()
+
+
 def test_gh_headers_refuses_plain_http_token_and_collect_records_error(tmp_path, monkeypatch):
     import pytest
 

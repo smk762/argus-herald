@@ -777,3 +777,24 @@ def test_a_post_sample_takes_only_metric_columns():
     ):
         with pytest.raises(ValueError, match="not a post metric"):
             _row(post, T0, **bad)
+
+
+def test_collect_posts_does_not_read_devto_key_when_no_devto_posts_are_due(tmp_path):
+    from collections.abc import Mapping
+
+    class ForbidDevtoKey(Mapping):
+        def __getitem__(self, key):
+            if key == "DEVTO_API_KEY":
+                raise OSError("DEVTO_API_KEY must not be read when no dev.to posts are due")
+            raise KeyError(key)
+
+        def __iter__(self):
+            return iter(())
+
+        def __len__(self):
+            return 0
+
+    metrics = _metrics(tmp_path)
+    report = collect_posts(metrics, None, now=T0, env=ForbidDevtoKey())
+    assert report.errors == []
+    assert report.lines == []

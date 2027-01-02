@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 from xml.parsers import expat
 
@@ -129,12 +129,22 @@ def _when(stamp: str) -> datetime | None:
     """An entry's timestamp as an aware datetime, or None when it has none that can be read."""
     when = parse_iso(stamp)
     if when is None:
-        # parse_iso also gives None for a time UTC can't hold (year 9999 and a negative offset). It is still a
-        # date, and aware datetimes compare without converting, so it keeps its place in the order.
+        # parse_iso also gives None for a time UTC can't hold (year 9999 and a negative offset, or year 1
+        # and a positive offset). Clamp those to UTC min/max so comparisons never raise OverflowError, and
+        # reject naive timestamps so the contract ("aware datetime or None") holds.
         try:
             when = datetime.fromisoformat(stamp)
         except ValueError:
             return None
+        if when.tzinfo is None:
+            return None
+        try:
+            return when.astimezone(UTC)
+        except OverflowError:
+            offset = when.utcoffset()
+            if offset is None:
+                return None
+            return datetime.max.replace(tzinfo=UTC) if offset < timedelta(0) else datetime.min.replace(tzinfo=UTC)
     return when
 
 
